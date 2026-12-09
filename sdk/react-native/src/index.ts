@@ -11,7 +11,7 @@ export type { AppStateLike, AppStateSubscription } from "./app-state.js";
 // supports `binaryType = "arraybuffer"`, so `channel.sendBinary()` and
 // `channel.acquireFloor()` work on a phone exactly as they do in a browser,
 // with no native module involved.
-export { KonetClient, Channel, Presence } from "@raucheacho/konet-js";
+export { KonetClient, Channel, Presence, KonetRequestError } from "@raucheacho/konet-js";
 export type {
   KonetClientOptions,
   ConnectionStatus,
@@ -20,7 +20,6 @@ export type {
   ChannelState,
   KonetSendError,
   KonetBinaryError,
-  KonetRequestError,
   BinaryFrame,
   PresenceMeta,
   PresenceEntry,

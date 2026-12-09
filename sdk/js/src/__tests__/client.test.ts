@@ -335,6 +335,36 @@ describe("presence", () => {
 
     client.disconnect();
   });
+
+  it("keeps a user listed while one of their connections remains", async () => {
+    const { client, socket, channel } = await connectAndJoin();
+
+    socket.serverSend([null, null, TOPIC, "presence_state", {
+      alice: { metas: [{ online_at: 1, phx_ref: "a1" }] },
+    }] as WireFrame);
+    // Alice opens a second tab: the diff carries only the new meta.
+    socket.serverSend([null, null, TOPIC, "presence_diff", {
+      joins: { alice: { metas: [{ online_at: 2, phx_ref: "a2" }] } },
+      leaves: {},
+    }] as WireFrame);
+    expect(channel.getPresence().get("alice")?.metas.map((m) => m.phx_ref)).toEqual(["a1", "a2"]);
+
+    // She closes the first tab.
+    socket.serverSend([null, null, TOPIC, "presence_diff", {
+      joins: {},
+      leaves: { alice: { metas: [{ online_at: 1, phx_ref: "a1" }] } },
+    }] as WireFrame);
+    expect(channel.getPresence().get("alice")?.metas.map((m) => m.phx_ref)).toEqual(["a2"]);
+
+    // And the second one.
+    socket.serverSend([null, null, TOPIC, "presence_diff", {
+      joins: {},
+      leaves: { alice: { metas: [{ online_at: 2, phx_ref: "a2" }] } },
+    }] as WireFrame);
+    expect(channel.getPresence().list()).toHaveLength(0);
+
+    client.disconnect();
+  });
 });
 
 describe("binary mode", () => {

@@ -1,8 +1,10 @@
+import { Callout } from 'nextra/components'
+
 # Configuration
 
-The server is configured entirely through environment variables. The CLI's
-`konet.config.toml` is a local-development convenience that maps onto the same
-variables when it starts the container.
+The server is configured entirely through environment variables, read once at
+boot. The CLI's `konet.config.toml` is a local-development convenience that maps
+onto the same variables when it starts the container.
 
 ## Environment Variables
 
@@ -10,23 +12,24 @@ variables when it starts the container.
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `MIX_ENV` | No | `prod` | Elixir environment |
-| `PHX_SERVER` | No | `true` | Start the web server |
+| `MIX_ENV` | No | `prod` (set by the image) | Elixir environment |
+| `PHX_SERVER` | No | `true` (set by the image) | Start the web server |
 | `KONET_HOST` | No | `localhost` | Public hostname used in generated URLs |
 | `KONET_PORT` | No | `4000` | HTTP port |
-| `SECRET_KEY_BASE` | **Yes** | — | 64-char Phoenix secret (cookies/sessions) |
+| `SECRET_KEY_BASE` | **Yes** | — | 64-char Phoenix secret, signs the Studio session cookie. Not the JWT secret |
 
 ### Security
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `KONET_JWT_SECRET` | **Yes** | — | HMAC secret every token is signed with |
-| `KONET_ANON_KEY` | No | — | Pre-generated anonymous token |
-| `KONET_SERVICE_KEY` | No | — | Pre-generated service/admin token |
+| `KONET_JWT_SECRET` | **Yes** | — | HMAC secret every token is signed and verified with. The server refuses to boot without it |
+| `KONET_ANON_KEY` | No | — | Anon key shown on the Studio's Keys page. Display only: any token signed with the secret is accepted, whether or not it is listed here |
+| `KONET_SERVICE_KEY` | No | — | Service key shown on the Studio's Keys page. Display only, like the anon key |
 | `KONET_STUDIO_PASSWORD` | **Yes** with `docker-compose.yml` | unset | Password for `/studio`. Unset = no login: the server warns at boot and the Keys page hides the service key and secret and refuses rotation, but the rest of the Studio is open. Fine for local dev only |
 | `KONET_SECRET_FILE` | No | unset (`/data/jwt_secret` in `docker-compose.yml`) | File a secret rotated from the Studio is written to (mode 0600) and read back at boot, taking precedence over `KONET_JWT_SECRET`. Put it on a volume. Unset = a rotation is lost on restart |
-| `KONET_TRUST_PROXY_HEADERS` | No | `false` | Read the client IP from `X-Forwarded-For` for the per-IP connection limit. Set it only behind a reverse proxy; without a proxy, clients could forge the header |
-| `KONET_ALLOWED_ORIGINS` | No | `*` | WebSocket origin check: `*` accepts any origin; otherwise a comma-separated list (`https://app.example.com,https://admin.example.com`) |
+| `KONET_ALLOWED_ORIGINS` | No | `*` | Origins allowed to open a WebSocket **and** to call the HTTP API (CORS): `*` accepts any; otherwise a comma-separated list (`https://app.example.com,https://admin.example.com`). Clients that send no `Origin` header — servers, mobile apps — are not affected |
+| `KONET_TRUST_PROXY_HEADERS` | No | `false` | Read the client IP from `X-Forwarded-For` for the per-IP limits (connections, Studio sign-in). Set it only behind a reverse proxy — see [Deployment](/server/deployment#reverse-proxies) |
+| `KONET_TRUSTED_PROXY_HOPS` | No | `1` | How many proxies in front append to `X-Forwarded-For`. The client is the entry this far from the end, so entries a client forged in front are ignored. `2` with a CDN in front of the proxy |
 
 ### Limits
 
@@ -34,8 +37,9 @@ variables when it starts the container.
 |----------|---------|-------------|
 | `KONET_RATE_LIMIT` | `60` | Max broadcasts per second per socket |
 | `KONET_RATE_LIMIT_BINARY` | `120` | Max binary frames per second per socket. Separate from the message budget because binary arrives at a media rate — 20 ms audio frames are 50 per second on their own |
-| `KONET_FLOOR_MAX_HOLD_MS` | `30000` | How long one client may hold a topic's floor before it is swept. Guards against a client that takes the floor and never releases it |
+| `KONET_FLOOR_MAX_HOLD_MS` | `30000` | How long one client may hold a topic's floor before it is swept (checked every 5 s). Guards against a client that takes the floor and never releases it |
 | `KONET_CONN_RATE_LIMIT` | `200` | Max new connections per minute per IP |
+| `KONET_LOGIN_RATE_LIMIT` | `10` | Max Studio sign-in attempts per minute per IP. Over it, `/studio/login` answers `429` |
 | `KONET_MULTIPLEX_MAX_MEMBERS` | `16` | Max members of one `multiplex` topic; a joiner beyond it is refused with `topic_full`. Every member may send and the server relays *n × (n − 1)* streams, so this bounds what one topic can cost the node. `0` removes the ceiling |
 
 ### Features
@@ -43,64 +47,135 @@ variables when it starts the container.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `KONET_HISTORY_LIMIT` | `0` | Keep the last N broadcasts per room and replay them to late joiners as a `konet:history` event. `0` disables. In-memory only — cleared on restart |
-| `KONET_HISTORY_TTL` | `900` | Seconds a room's replay buffer outlives its last message |
+| `KONET_HISTORY_TTL` | `900` | Seconds a room's replay buffer outlives its last message (swept every minute) |
 | `KONET_LOG_BROADCASTS` | `true` | Log every accepted broadcast to the Studio Logs page. `false` for high-throughput deployments; join/leave and floor entries are kept |
-| `KONET_WEBHOOK_URL` | unset | POST `channel_occupied`, `channel_vacated`, `member_joined`, `member_left`, `floor_acquired`, `floor_released` events to this URL |
+| `KONET_WEBHOOK_URL` | unset | POST [webhook events](#webhooks) to this URL. Unset disables webhooks |
 | `KONET_WEBHOOK_SECRET` | unset | If set, webhook requests carry `x-konet-signature: sha256=<hex>` (HMAC-SHA256 of the body) |
 | `KONET_WEBHOOK_RETRIES` | `3` | Total attempts per event for a 5xx, 408, 429 or network error (backoff 500 ms, 1 s, 2 s…). `1` disables retrying |
 | `KONET_WEBHOOK_CONCURRENCY` | `50` | Deliveries in flight at once. Beyond it an event is dropped and logged rather than queued; a pending retry does not count |
 
 ## konet.config.toml (CLI, local dev)
 
-`konet init` generates this file; `konet start` maps it onto the env vars above:
+`konet init` generates this file with a random `jwt_secret` and
+`secret_key_base`; `konet keys generate` fills in the two keys; `konet start`
+maps the rest onto the env vars above:
 
 ```toml
 [server]
 host = "localhost"
 port = 4000
-mode = "docker"
+mode = "docker"                     # the only supported mode
+image = "ghcr.io/raucheacho/konet:latest"
+allowed_origins = "*"               # KONET_ALLOWED_ORIGINS
+# trust_proxy_headers = false       # KONET_TRUST_PROXY_HEADERS
+# trusted_proxy_hops = 1            # KONET_TRUSTED_PROXY_HOPS
+# log_broadcasts = true             # KONET_LOG_BROADCASTS (unset = server default)
+# data_volume = "konet-data"        # mounts a volume at /data and sets KONET_SECRET_FILE
 
 [auth]
-anon_key = "..."
+anon_key = "..."                    # written by `konet keys generate`
 service_key = "..."
-jwt_secret = "..."
-secret_key_base = "..."   # generated once by `konet init`, then stable
+jwt_secret = "..."                  # generated by `konet init`
+secret_key_base = "..."             # generated by `konet init`, then stable
 
 [studio]
-password = ""             # empty = no Studio login in local dev
+password = ""                       # empty = no Studio login in local dev
+
+[limits]                            # 0 = keep the server's default
+messages_per_second = 0             # KONET_RATE_LIMIT
+connections_per_minute = 0          # KONET_CONN_RATE_LIMIT
+binary_per_second = 0               # KONET_RATE_LIMIT_BINARY
+# logins_per_minute = 0             # KONET_LOGIN_RATE_LIMIT
+# floor_max_hold_ms = 0             # KONET_FLOOR_MAX_HOLD_MS
+# multiplex_max_members = 16        # KONET_MULTIPLEX_MAX_MEMBERS (unset = default, 0 = no ceiling)
+
+[history]
+limit = 0                           # KONET_HISTORY_LIMIT
+ttl_seconds = 0                     # KONET_HISTORY_TTL (0 = default)
+
+[webhooks]
+url = ""                            # KONET_WEBHOOK_URL
+secret = ""                         # KONET_WEBHOOK_SECRET
+# retries = 0                       # KONET_WEBHOOK_RETRIES
+# concurrency = 0                   # KONET_WEBHOOK_CONCURRENCY
 ```
+
+Every variable in the tables above can be set from this file. The commented
+keys are optional; `konet init` does not write them.
+
+<Callout type="info">
+Without `data_volume`, a secret rotated from the local Studio lasts until the
+next `konet start`, which passes `jwt_secret` from this file again. With it, the
+rotated secret is kept on the volume and wins over `jwt_secret`: copy the new
+keys from the Studio into `[auth]`, or the CLI's own commands are refused.
+</Callout>
 
 ## Generating Secrets
 
 ```bash
-# Phoenix secret_key_base
+# Phoenix secret_key_base (64 hex characters)
 openssl rand -hex 32
 
 # JWT secret
 openssl rand -hex 32
 ```
 
-## Webhook Payloads
+Prefer hex over base64: a `$` in a base64 value is eaten by Docker Compose's
+variable interpolation.
+
+## Webhooks
+
+With `KONET_WEBHOOK_URL` set, the server POSTs a JSON body for each event:
 
 ```json
 {
+  "id": "3f9c1a7b2e4d6f80",
   "event": "member_joined",
-  "data": { "room": "demo", "user": "alice" },
-  "timestamp": "2026-07-22T16:00:00Z"
+  "data": { "room": "lobby", "user": "alice" },
+  "timestamp": "2026-07-22T16:00:00.123456Z"
 }
 ```
 
-Verify authenticity by computing `HMAC-SHA256(body, KONET_WEBHOOK_SECRET)` and
-comparing it to the hex value in the `x-konet-signature` header
-(`sha256=<hex>`). Delivery is fire-and-forget: failures are logged on the
-server and not retried.
+| Event | When | `data` |
+|-------|------|--------|
+| `channel_occupied` | first member joined a room | `{ room }` |
+| `channel_vacated` | last member left a room | `{ room }` |
+| `member_joined` | a member joined | `{ room, user }` |
+| `member_left` | a member left, or its connection dropped | `{ room, user }` |
+| `floor_acquired` | a member took a topic's floor | `{ topic, user_id, at }` |
+| `floor_released` | the floor was freed | `{ topic, user_id, at, since, held_ms, reason }` |
+
+`room` is the room id **without** the `room:` prefix (`lobby`); `topic` in the
+floor events is the full topic (`room:lobby`). `at` and `since` are Unix
+milliseconds. `reason` says how the floor ended: `released` (the holder let go),
+`disconnected` (its connection died) or `expired` (held past
+`KONET_FLOOR_MAX_HOLD_MS`).
+
+**Verifying.** Compute `HMAC-SHA256(raw_body, KONET_WEBHOOK_SECRET)` and compare
+its hex digest to the value after `sha256=` in the `x-konet-signature` header.
+Compare the raw bytes you received, before any JSON parsing.
+
+**Retries.** A 2xx is a success. A 5xx, 408, 429, timeout (5 s) or network
+error is retried up to `KONET_WEBHOOK_RETRIES` attempts in total, with
+exponential backoff from 500 ms. Any other 4xx is not retried. HTTPS
+certificates are verified.
+
+**What a receiver must handle.** Delivery is at least once: a retry carries the
+same `id`, so deduplicate on it. Order is not guaranteed: `member_joined` and
+`member_left` for the same user can arrive swapped. Events beyond
+`KONET_WEBHOOK_CONCURRENCY` deliveries in flight are dropped, and retries
+pending when the server restarts are lost.
 
 ## Monitoring
 
 `GET /metrics` (service-key Bearer auth) exposes Prometheus text format:
 connections, active channels, messages total, messages/sec, uptime. Point a
 Prometheus scrape job at it with `bearer_token` set to your service key.
-`GET /api/metrics` returns the same numbers as JSON.
+`GET /api/metrics` returns the same numbers as JSON, and `GET /api/health`
+(public) the connection count and uptime — see [API Reference](/reference#http).
+
+`messages_total` counts messages received by the server — a broadcast to a room
+of 100 counts once, not 100 times.
 
 ## Production Checklist
 
@@ -108,5 +183,5 @@ Prometheus scrape job at it with `bearer_token` set to your service key.
 - [ ] Set `KONET_STUDIO_PASSWORD` (`docker-compose.yml` requires it)
 - [ ] Keep `KONET_SECRET_FILE` on a volume, so a Studio rotation survives restarts
 - [ ] Restrict `KONET_ALLOWED_ORIGINS` to your app's domains
-- [ ] Run behind a reverse proxy (Nginx, Traefik, Caddy) with TLS
+- [ ] Run behind a reverse proxy (Nginx, Traefik, Caddy) with TLS, and set `KONET_TRUST_PROXY_HEADERS=true` there
 - [ ] Point Prometheus (or any scraper) at `/metrics`

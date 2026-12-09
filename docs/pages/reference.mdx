@@ -20,29 +20,63 @@ and for monitoring.
 | Endpoint | `ws://host:4000/socket` (`wss://` behind TLS) |
 | Protocol | Phoenix Channels, v2 |
 | Topics | `room:<id>` — joined dynamically, no pre-registration |
-| Auth | `token` connection parameter |
+| Auth | `token` query parameter |
 
-Channel messages are JSON:
+The SDKs do all of this for you. Writing a client of your own, open:
+
+```
+ws://host:4000/socket/websocket?token=<jwt>&vsn=2.0.0
+```
+
+The token goes in the query string because a browser cannot set headers on a
+WebSocket. It must be signed with `KONET_JWT_SECRET`. Origin is checked against
+`KONET_ALLOWED_ORIGINS` before the upgrade completes. The server closes a socket
+that sends nothing for 45 s; the SDKs send a heartbeat every 30 s.
+
+Text frames are JSON arrays, `[join_ref, ref, topic, event, payload]`. A client
+broadcast is sent as the event `broadcast` with the application event inside the
+payload; the server relays it under that inner name:
 
 ```json
-{
-  "event": "broadcast",
-  "payload": { "text": "hi" },
-  "ref": "1"
-}
+["1", "2", "room:lobby", "broadcast", { "event": "message", "payload": { "text": "hi" } }]
 ```
 
 Binary frames use Phoenix's own framing instead, which is what makes them
 usable at a media rate — see [Binary Frames & Floor Control](/reference/binary).
 
-Pass the JWT as a connection parameter; it must be signed with
-`KONET_JWT_SECRET`:
+### Errors
 
-```json
-{ "token": "<jwt>" }
-```
+The WebSocket upgrade is refused with HTTP `403`, before any channel exists,
+when:
 
-Origin is checked against `KONET_ALLOWED_ORIGINS` before the upgrade completes.
+- there is no `token` parameter;
+- the token's signature is wrong, or its `exp` has passed;
+- this IP opened more than `KONET_CONN_RATE_LIMIT` connections this minute;
+- the page's origin is not in `KONET_ALLOWED_ORIGINS`.
+
+The response body is empty, so the client cannot tell these apart: each looks
+like a failed connection, and the SDKs retry with backoff. Check the token and
+the secret first.
+
+A join is refused with `{ "reason": … }`:
+
+| Reason | Why |
+|--------|-----|
+| `unauthorized` | the token's `channels` claim does not list this topic — see [Authentication](/reference/authentication#scoping-a-token-to-specific-channels) |
+| `invalid_binary_mode` | `binary_mode` is neither `exclusive` nor `multiplex` |
+| `binary_mode_mismatch` | the topic's members already use the other binary mode |
+| `topic_full` | the multiplex topic has `KONET_MULTIPLEX_MAX_MEMBERS` members |
+| `invalid_sender_id` | multiplex join by a user whose id is longer than 255 bytes |
+
+Inside a joined channel:
+
+| Reason | Reply to |
+|--------|----------|
+| `rate_limited` | a broadcast over `KONET_RATE_LIMIT`, or binary frames over `KONET_RATE_LIMIT_BINARY` |
+| `unsupported_event` | an event the server does not know; the channel stays joined |
+| `floor_held`, `not_holder`, `floor_disabled`, `floor_required` | floor control — see [Binary Frames & Floor Control](/reference/binary#refusals) |
+
+An accepted broadcast gets no reply at all: only refusals are answered.
 
 ## HTTP
 
@@ -114,7 +148,15 @@ curl -X POST http://localhost:4000/api/broadcast \
 { "ok": true, "channel": "lobby", "event": "notification" }
 ```
 
-All three fields — `channel`, `event`, `payload` — are required.
+All three fields — `channel`, `event`, `payload` — are required; a missing one
+gets a `400` naming it:
+
+```json
+{ "error": "event is required: a non-empty string" }
+```
+
+Unlike a socket, this endpoint has no rate limit: only the service key reaches
+it, and the caller is a trusted backend.
 
 ### `GET /api/metrics`
 

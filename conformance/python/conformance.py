@@ -147,7 +147,7 @@ async def main() -> None:
             await ch_b.acquire_floor()
             _fail(8, "second holder refused", "the second acquire succeeded")
         except Exception as exc:
-            check(8, "second holder refused", "floor_held" in str(exc) or "détenue" in str(exc), str(exc))
+            check(8, "second holder refused", "floor_held" in str(exc), str(exc))
 
         # 9/10 — binary reaches B, and must not echo to A
         payload = bytes([1, 2, 3, 250])

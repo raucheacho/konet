@@ -13,10 +13,13 @@ defmodule KonetWeb.Endpoint do
   #
   # :x_headers is requested so UserSocket can resolve the real client IP behind
   # a reverse proxy. It is only *trusted* when KONET_TRUST_PROXY_HEADERS says
-  # there is one — see KonetWeb.UserSocket.extract_ip/1.
+  # there is one — see KonetWeb.ClientIP.
+  #
+  # WebSocket only. The long-poll transport used to be mounted too, though no
+  # SDK speaks it: a second way in, with its own sessions, for nobody.
   socket "/socket", KonetWeb.UserSocket,
     websocket: [timeout: 45_000, connect_info: [:peer_data, :x_headers]],
-    longpoll: [connect_info: [:peer_data, :x_headers]]
+    longpoll: false
 
   socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]
 

@@ -17,24 +17,30 @@ room as the browsers, which is the point: a Konet channel is cross-runtime.
 |---|---|
 | Other people's cursors moving live | [Broadcast](/reference/channels) |
 | "N online" counter | [Presence](/reference/presence) |
-| Emojis flying across the screen | [Broadcast](/reference/channels) |
+| Reactions flying across the screen | [Broadcast](/reference/channels) |
 | Chat backlog when you join late | [History replay](/reference/channels#history-replay) (`konet:history`) |
-| A 🤖 that moves, reacts and chats | Cross-runtime channel (JS + Python SDK) |
+| A bot that moves, reacts and chats | Cross-runtime channel (JS + Python SDK) |
 | The Studio link in the top bar | [Studio](/server/studio) |
 
 ### Run it
 
-You need a running server and an `anon_key`:
+You need a running server and an `anon_key`. From an empty folder:
 
 ```bash
+konet init
+konet keys generate      # prints the anon_key, also visible in the Studio's Keys page
 konet start
-konet keys generate      # prints the anon_key, also visible in Studio → Keys
 ```
 
 <Callout>
-History replay is off by default. Start the server with `KONET_HISTORY_LIMIT=50`
-if you want late joiners to receive the chat backlog — everything else works
-without it.
+History replay is off by default. To give late joiners the chat backlog, add
+this to `konet.config.toml` and restart (`konet stop && konet start`) —
+everything else works without it:
+
+```toml
+[history]
+limit = 50
+```
 </Callout>
 
 The web app (Node 18+):
@@ -56,6 +62,9 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ../../../sdk/python
 KONET_TOKEN=<your anon_key> python agent.py
 ```
+
+`AGENT_COUNT` sets how many bots join (default 50), which also makes the agent
+a quick load test: it prints the message rate every two seconds.
 
 ### Two things it demonstrates
 

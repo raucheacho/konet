@@ -1,7 +1,9 @@
+import { Callout } from 'nextra/components'
+
 # Deployment
 
-Konet ships as a single container: `ghcr.io/raucheacho/konet`. No database, no
-sidecars — one service, a handful of env vars, done.
+Konet ships as a single container: `ghcr.io/raucheacho/konet` (amd64 and arm64).
+No database, no sidecars — one service, a handful of env vars, done.
 
 ## Required env vars
 
@@ -22,6 +24,7 @@ Strongly recommended for anything reachable beyond localhost:
 ```
 KONET_ALLOWED_ORIGINS=https://app.example.com
 KONET_HOST=realtime.example.com
+KONET_TRUST_PROXY_HEADERS=true   # behind a reverse proxy only, see below
 ```
 
 `docker-compose.yml` also mounts a `konet-data` volume at `/data` and sets
@@ -37,20 +40,26 @@ See [Configuration](/server/configuration) for the full list.
 
 ## Coolify
 
-1. **New Resource → Docker Image**, image: `ghcr.io/raucheacho/konet:latest`
+1. **New Resource > Docker Image**, image: `ghcr.io/raucheacho/konet:latest`
    (or point a Docker Compose resource at this repo's `docker-compose.yml`).
-2. Set the env vars above in the resource's **Environment Variables**.
+2. Set the env vars above in the resource's **Environment Variables**, including
+   `KONET_TRUST_PROXY_HEADERS=true`.
 3. Set the exposed port to `4000` and attach your domain — Coolify's Traefik
-   handles TLS and WebSocket upgrades out of the box.
-4. Deploy. The image has a built-in healthcheck on `/api/health`, so Coolify
+   handles TLS and WebSocket upgrades out of the box. Do not add Traefik labels
+   of your own: they collide with the ones Coolify generates.
+4. With the image alone, add a persistent volume on `/data` and set
+   `KONET_SECRET_FILE=/data/jwt_secret`.
+5. Deploy. The image has a built-in healthcheck on `/api/health`, so Coolify
    shows real health status.
 
 ## Dokploy
 
-1. **Create Application → Docker (image)** with `ghcr.io/raucheacho/konet:latest`,
+1. **Create Application > Docker (image)** with `ghcr.io/raucheacho/konet:latest`,
    or **Compose** pointing at this repo.
-2. Add the env vars, map your domain to container port `4000`.
-3. Deploy — same healthcheck applies.
+2. Add the env vars, including `KONET_TRUST_PROXY_HEADERS=true`, and a volume on
+   `/data` with `KONET_SECRET_FILE=/data/jwt_secret` if you use the image alone.
+3. Map your domain to container port `4000`.
+4. Deploy — same healthcheck applies.
 
 ## Plain VPS (docker compose)
 
@@ -59,14 +68,23 @@ curl -O https://raw.githubusercontent.com/raucheacho/konet/main/docker-compose.y
 cat > .env <<EOF
 KONET_JWT_SECRET=$(openssl rand -hex 32)
 SECRET_KEY_BASE=$(openssl rand -hex 32)
-KONET_STUDIO_PASSWORD=change-me
+KONET_STUDIO_PASSWORD=$(openssl rand -hex 16)
 KONET_HOST=realtime.example.com
+KONET_ALLOWED_ORIGINS=https://app.example.com
+KONET_TRUST_PROXY_HEADERS=true
 EOF
 docker compose up -d
 ```
 
-Put Nginx/Caddy/Traefik in front for TLS. WebSockets need the usual upgrade
-headers — Caddy does it automatically; for Nginx:
+The compose file publishes the server on the host's port 4000
+(`KONET_PORT` changes the host side). Put a reverse proxy in front for TLS, and
+do not leave port 4000 open to the internet beside it.
+
+## Reverse proxies
+
+Konet speaks plain HTTP on port 4000 and expects TLS to be terminated in front.
+
+**WebSocket upgrades.** Caddy and Traefik handle them automatically. For Nginx:
 
 ```nginx
 location / {
@@ -75,13 +93,43 @@ location / {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 120s;
 }
 ```
 
+The SDKs send a heartbeat every 30 s; keep the proxy's read timeout above that.
+
+**The client IP.** The per-IP connection limit (`KONET_CONN_RATE_LIMIT`, 200
+per minute) sees only the proxy's address unless `KONET_TRUST_PROXY_HEADERS=true`
+— then every client shares one budget and a busy deployment rate-limits itself.
+With the flag on, Konet reads `X-Forwarded-For` **from the right**: the entry
+`KONET_TRUSTED_PROXY_HOPS` (default `1`) from the end, which is the one your
+proxy wrote. Whatever a client puts in front of it is ignored, so a proxy that
+overwrites the header (`$remote_addr` above) and one that appends to it
+(`$proxy_add_x_forwarded_for`) are both safe. With a CDN in front of the proxy,
+two proxies append, so set `KONET_TRUSTED_PROXY_HOPS=2`.
+
+<Callout type="warning">
+Never turn the flag on when clients reach port 4000 directly: the header is then
+whatever the client sent.
+</Callout>
+
 ## After first boot
 
-1. Open `https://your-domain/studio`, sign in with `KONET_STUDIO_PASSWORD`.
-2. Go to **Keys** and click **Rotate Secret** to generate the anon/service keys,
-   or pre-set `KONET_ANON_KEY`/`KONET_SERVICE_KEY` as env vars.
-3. Copy the rotated values back into your platform's env settings so they
-   survive redeploys.
+1. Open `https://your-domain/studio` and sign in with `KONET_STUDIO_PASSWORD`.
+2. Get your anon and service keys, one of three ways:
+   - sign them yourself: any HS256 JWT with `{"role": "anon"}` or
+     `{"role": "service"}`, signed with `KONET_JWT_SECRET`, is a valid key — see
+     [Authentication](/reference/authentication);
+   - put the same `jwt_secret` in a local `konet.config.toml` and run
+     `konet keys generate`;
+   - or go to **Keys** and click **Rotate Secret**, which generates a new secret
+     and both keys at once. With `KONET_SECRET_FILE` on a volume the new secret
+     survives restarts; without it, copy it into `KONET_JWT_SECRET` before the
+     next restart.
+3. Optionally set `KONET_ANON_KEY` and `KONET_SERVICE_KEY` so the Keys page
+   shows them.
+
+Rotating the secret invalidates every token signed with the old one, including
+the ones your own backend mints. Update the secret everywhere it is used.

@@ -89,9 +89,10 @@ func startDocker(cfg *config.Config) error {
 
 	fmt.Printf("Starting konet-server on port %d...\n", cfg.Server.Port)
 	if err := cli.Start(ctx, docker.StartOptions{
-		Image: image,
-		Port:  cfg.Server.Port,
-		Env:   cfg.ServerEnv(),
+		Image:      image,
+		Port:       cfg.Server.Port,
+		Env:        cfg.ServerEnv(),
+		DataVolume: cfg.Server.DataVolume,
 	}); err != nil {
 		return fmt.Errorf("container start failed: %w", err)
 	}

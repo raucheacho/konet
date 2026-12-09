@@ -12,25 +12,35 @@ defmodule KonetWeb.StudioAuthController do
   def create(conn, params) do
     password = Map.get(params, "password", "")
 
-    if Konet.Auth.verify_studio_password(password) do
+    # Counted before the check, so a correct guess costs an attempt like a
+    # wrong one and the limit cannot be probed.
+    with :ok <- Konet.RateLimiter.check_login(KonetWeb.ClientIP.from_conn(conn)),
+         true <- Konet.Auth.verify_studio_password(password) do
       conn
-      |> put_session(:studio_authenticated, true)
+      # A fresh session id on sign-in, so a session fixed before it is not the
+      # one that ends up signed in.
+      |> configure_session(renew: true)
+      |> put_session(:studio_session, Konet.Auth.studio_session_token())
       |> redirect(to: "/studio")
     else
-      render_login(conn, "Invalid password")
+      {:error, :rate_limited} ->
+        render_login(conn, "Too many attempts. Wait a minute and try again.", 429)
+
+      _ ->
+        render_login(conn, "Invalid password", 401)
     end
   end
 
   def delete(conn, _params) do
     conn
-    |> delete_session(:studio_authenticated)
+    |> configure_session(drop: true)
     |> redirect(to: "/studio/login")
   end
 
-  defp render_login(conn, error) do
+  defp render_login(conn, error, status \\ 200) do
     conn
     |> put_resp_content_type("text/html")
-    |> send_resp(200, login_page(error))
+    |> send_resp(status, login_page(error))
   end
 
   defp login_page(error) do

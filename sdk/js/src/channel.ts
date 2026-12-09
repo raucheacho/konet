@@ -298,7 +298,7 @@ export class Channel {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.handlers.delete(`phx_reply:${ref}`);
-        reject(new Error(`${event} sans réponse`));
+        reject(new Error(`${event}: no reply`));
       }, SEND_REPLY_GRACE_MS);
 
       this.on(`phx_reply:${ref}`, (payload) => {
@@ -307,7 +307,7 @@ export class Channel {
         if (reply.status === "ok") resolve(reply.response);
         else {
           const refusal = reply.response as { reason?: string; holder?: string } | null;
-          reject(new KonetRequestError(refusal?.reason ?? "refusé", refusal?.holder));
+          reject(new KonetRequestError(refusal?.reason ?? "refused", refusal?.holder));
         }
       });
 

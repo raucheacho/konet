@@ -3,6 +3,7 @@ package konet
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -722,6 +723,88 @@ func TestBinaryRefusalsAreReportedOncePerReasonPerSecond(t *testing.T) {
 		t.Fatal("not reported after the window")
 	}
 }
+
+// ── Send refusals ──────────────────────────────────────────────────────────
+
+// A refused Send used to vanish: Go never waited for a reply to a broadcast,
+// so a rate-limited message was lost without a trace.
+func TestRefusedSendIsReportedAsSendError(t *testing.T) {
+	ch := newChannel("room:t", func(phxFrame) error { return nil }, nil, func() string { return "7" })
+	ch.setState(channelJoined)
+	got := make(chan SendError, 2)
+	ch.On("send_error", func(p interface{}) { got <- p.(SendError) })
+
+	if err := ch.Send("cursor", map[string]interface{}{"x": 1}); err != nil {
+		t.Fatal(err)
+	}
+	ch.receive(refusal("7", "rate_limited"))
+
+	select {
+	case e := <-got:
+		if e.Topic != "room:t" || e.Event != "cursor" || e.Reason != "rate_limited" {
+			t.Fatalf("got %+v", e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("refusal not reported")
+	}
+
+	// The send is forgotten once answered: a second reply on the ref is ignored.
+	ch.receive(refusal("7", "rate_limited"))
+	select {
+	case e := <-got:
+		t.Fatalf("reported twice: %+v", e)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestSendsAreForgottenWhenTheSocketCloses(t *testing.T) {
+	ch := newChannel("room:t", func(phxFrame) error { return nil }, nil, func() string { return "8" })
+	ch.setState(channelJoined)
+	if err := ch.Send("cursor", nil); err != nil {
+		t.Fatal(err)
+	}
+	ch.socketClosed()
+
+	ch.mu.RLock()
+	n := len(ch.pendingSends)
+	ch.mu.RUnlock()
+	if n != 0 {
+		t.Fatalf("%d sends still tracked after the socket closed", n)
+	}
+}
+
+func TestFloorRefusalIsARequestError(t *testing.T) {
+	ch := newChannel("room:t", func(phxFrame) error { return nil }, nil, func() string { return "9" })
+	ch.setState(channelJoined)
+
+	go func() {
+		waitFor(t, "the request to be pending", func() bool {
+			ch.mu.RLock()
+			defer ch.mu.RUnlock()
+			return ch.replies["9"] != nil
+		})
+		ch.receive(phxFrame{Ref: strPtr("9"), Topic: "room:t", Event: "phx_reply",
+			Payload: map[string]interface{}{"status": "error",
+				"response": map[string]interface{}{"reason": "floor_held", "holder": "alice"}}})
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := ch.AcquireFloor(ctx)
+
+	var refused *RequestError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a *RequestError", err)
+	}
+	if refused.Reason != "floor_held" || refused.Holder != "alice" || refused.Event != "konet:floor_acquire" {
+		t.Fatalf("got %+v", refused)
+	}
+	if !strings.Contains(err.Error(), "floor_held") {
+		t.Fatalf("message %q lost the reason", err.Error())
+	}
+}
+
+func strPtr(s string) *string { return &s }
 
 // ── Connection lifetime ────────────────────────────────────────────────────
 

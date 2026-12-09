@@ -4,35 +4,51 @@ Presence tracks which users are online in a channel and what metadata they share
 
 ## How It Works
 
-When a user joins a channel, the server automatically tracks them via `Phoenix.Presence`. The current state is pushed immediately after join.
+When a user joins a channel, the server automatically tracks them via
+`Phoenix.Presence`, keyed on their user id (the token's `sub`). The current
+state is pushed to the joiner right after the join, and every other member
+receives a diff.
+
+A user connected twice — two tabs, two devices, the same `sub` — is one entry
+with two metas, one per connection.
 
 ## Metadata
 
-Default metadata includes:
+The server sets the metadata, and clients cannot add to it:
 
 - `online_at` — Unix timestamp (seconds)
 - `room` — the room id, without the `room:` prefix
-- `role` — from JWT claims
+- `role` — from the token's `role` claim, `anon` when absent
 
-You can extend metadata by customizing the `after_join` handler in `KonetWeb.RoomChannel`.
+To show a name, an avatar or a color, put them in your broadcast payloads, or
+look them up from the user id in your own backend.
 
 ## Client API
 
-First-class presence helpers currently ship in the **JavaScript SDK**. The Go
-and Python SDKs receive the raw `presence_state` / `presence_diff` events, which
-you can handle with `on(...)` (see below).
+The **JavaScript** and **React Native** SDKs merge snapshots and diffs for you.
+The Go and Python SDKs deliver the raw `presence_state` / `presence_diff` events
+to your own handler.
 
 ### JavaScript
 
 ```js
-// convenience: the SDK merges state + diffs and emits the current member list
+// the SDK merges state + diffs and emits the current member list
 channel.on('presence', (users) => {
-  console.log(users) // [{ id: 'user_1', online_at, room, role }, ...]
+  // [{ id: 'user_1', metas: [{ online_at, room, role, phx_ref }] }, ...]
+  console.log(users.map((u) => u.id))
 })
 
 // or read the current snapshot on demand
 const users = channel.getPresence().list()
+
+// or get joins and leaves as they happen
+channel.getPresence().onChange((joins, leaves, current) => { /* ... */ })
 ```
+
+A user has one meta per connection, each with its own `phx_ref`. When a user
+connected twice closes one connection, the helper removes that meta only: the
+user stays listed until their last connection goes. `leaves` in `onChange`
+lists the connections that left; `current` says who is still there.
 
 ### Go / Python (raw events)
 
@@ -46,9 +62,12 @@ channel.on("presence_state", lambda p: print("state:", p))
 channel.on("presence_diff", lambda p: print("diff:", p))
 ```
 
-## Diff Events
+## Events
 
-Presence sends lightweight diffs on change:
+- `presence_state` — full snapshot, `{ "<user id>": { "metas": [...] } }`, sent
+  to the joiner after the join
+- `presence_diff` — `{ joins: {...}, leaves: {...} }` in the same shape, sent to
+  every member on each change
 
-- `presence_state` — full snapshot on join
-- `presence_diff` — `{ joins: {}, leaves: {} }` on change
+From your backend, `GET /api/presence/:channel` returns the same list — see
+[API Reference](/reference#get-apipresencechannel).

@@ -4,7 +4,7 @@ This guide walks you through installing Konet and running your first channel sub
 
 ## Prerequisites
 
-- Docker & Docker Compose
+- Docker (Docker Desktop, Colima or a Linux daemon — the CLI finds their socket on its own)
 - (Optional) Go 1.25+ if building the CLI from source
 
 ## 1. Install the CLI
@@ -14,6 +14,22 @@ This guide walks you through installing Konet and running your first channel sub
 ```bash
 brew install raucheacho/tap/konet
 ```
+
+### Windows
+
+```powershell
+scoop bucket add raucheacho https://github.com/raucheacho/scoop-bucket
+scoop install konet
+```
+
+### Linux without Homebrew
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/raucheacho/konet/main/install.sh | sh
+```
+
+The script verifies the archive's checksum and installs into `~/.local/bin`.
+See [CLI](/cli#installation) for its options.
 
 ### From source
 
@@ -36,15 +52,19 @@ konet --version
 konet init
 ```
 
-This creates a `konet.config.toml` in the current directory. Open it and set a
-strong `jwt_secret`, then generate your keys:
+This creates a `konet.config.toml` in the current directory, with a random
+`jwt_secret` and `secret_key_base` already generated. Then mint your keys:
 
 ```bash
 konet keys generate
 ```
 
-This writes an `anon_key` (safe for clients) and a `service_key` (server-side
-only) back into `konet.config.toml`.
+This signs an `anon_key` (safe for clients) and a `service_key` (server-side
+only) with that `jwt_secret`, writes them back into `konet.config.toml` and
+prints them.
+
+`konet.config.toml` holds your secrets in plain text: keep it out of version
+control.
 
 ## 3. Start the server
 
@@ -52,8 +72,9 @@ only) back into `konet.config.toml`.
 konet start
 ```
 
-The first start pulls `ghcr.io/raucheacho/konet:latest` and boots the container.
-Later starts reuse the cached image.
+The first start pulls `ghcr.io/raucheacho/konet:latest` and boots the container,
+then waits until the server answers `/api/health`. Later starts reuse the cached
+image.
 
 ## 4. Verify
 
@@ -61,7 +82,8 @@ Later starts reuse the cached image.
 konet status
 ```
 
-You should see the server as **running**.
+You should see `Container: running`, then the server's status, version,
+connections and message rates.
 
 ## 5. Connect with an SDK
 

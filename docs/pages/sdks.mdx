@@ -41,21 +41,27 @@ React Native is a thin layer over the JavaScript core — same API, plus
 | Subscribe | `await channel.subscribe()` | `ch.Subscribe(ctx)` | `await channel.subscribe()` |
 | Send | `channel.send(event, payload)` | `ch.Send(event, payload)` | `await channel.send(event, payload)` |
 | Listen | `channel.on(event, handler)` | `ch.On(event, handler)` | `channel.on(event, handler)` |
-| Unsubscribe | `await channel.unsubscribe()` | `ch.Unsubscribe()` | `await channel.unsubscribe()` |
+| Unsubscribe | `channel.unsubscribe()` | `ch.Unsubscribe()` | `await channel.unsubscribe()` |
 | Disconnect | `client.disconnect()` | `c.Disconnect()` | `await client.disconnect()` |
 
 ## Feature Support
 
 | Feature | JavaScript | React Native | Go | Python |
 |---------|:---:|:---:|:---:|:---:|
-| Channels & broadcast | ✅ | ✅ | ✅ | ✅ |
-| Auto-reconnect & re-join | ✅ | ✅ | ✅ | ✅ |
-| [Presence helper](/reference/presence) | ✅ | ✅ | raw events | raw events |
-| [History replay](/reference/channels#history-replay) | ✅ | ✅ | ✅ | ✅ |
-| [Binary frames](/reference/binary) | ✅ | ✅ | ✅ | ✅ |
-| [Floor control](/reference/binary#floor-control) | ✅ | ✅ | ✅ | ✅ |
+| Channels & broadcast | Yes | Yes | Yes | Yes |
+| Auto-reconnect & re-join | Yes | Yes | Yes | Yes |
+| Connection status callback | `onStatus` | `onStatus` | `OnStatus` | `on_status` |
+| [Presence helper](/reference/presence) | Yes | Yes | raw events | raw events |
+| [History replay](/reference/channels#history-replay) | Yes | Yes | Yes | Yes |
+| [Binary frames](/reference/binary) | Yes | Yes | Yes | Yes |
+| [Floor control](/reference/binary#floor-control) | Yes | Yes | Yes | Yes |
+| Refused `send()` reported | `send_error` | `send_error` | `send_error` | `send_error` |
+| Floor refusal names the holder | `KonetRequestError` | `KonetRequestError` | `*konet.RequestError` | `KonetRequestError` |
 | Lifecycle recovery | `checkConnection()` | automatic | — | — |
 
 "raw events" means the SDK delivers `presence_state` / `presence_diff` to your
 own handler instead of merging them for you — see
 [Presence](/reference/presence).
+
+Every package is released together from one tag, with the same version number:
+install the JavaScript and React Native packages at the same version.

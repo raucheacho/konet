@@ -1,5 +1,7 @@
 export interface PresenceMeta {
   online_at: number;
+  /** Set by the server: identifies one connection of the user. */
+  phx_ref?: string;
   room?: string;
   role?: string;
   [key: string]: unknown;
@@ -41,16 +43,37 @@ export class Presence {
     this.notify(joins, leaves);
   }
 
+  /**
+   * Applies a `presence_diff`. A user is keyed by id and has one meta per
+   * connection: a join adds metas to an existing entry, and a leave removes
+   * only the metas that left (matched by `phx_ref`). The entry goes away with
+   * its last meta, so a user connected twice who closes one tab stays listed.
+   */
   syncDiff(diff: { joins: PresenceMap; leaves: PresenceMap }): void {
     const joins = diff.joins || {};
     const leaves = diff.leaves || {};
 
     for (const [key, entry] of Object.entries(joins)) {
-      this.state[key] = entry;
+      const current = this.state[key];
+      if (!current) {
+        this.state[key] = { ...entry, metas: [...entry.metas] };
+        continue;
+      }
+      const joinedRefs = new Set(entry.metas.map((m) => m.phx_ref));
+      const kept = current.metas.filter((m) => !joinedRefs.has(m.phx_ref));
+      this.state[key] = { ...entry, metas: [...kept, ...entry.metas] };
     }
 
-    for (const key of Object.keys(leaves)) {
-      delete this.state[key];
+    for (const [key, entry] of Object.entries(leaves)) {
+      const current = this.state[key];
+      if (!current) continue;
+      const leftRefs = new Set(entry.metas.map((m) => m.phx_ref));
+      const remaining = current.metas.filter((m) => !leftRefs.has(m.phx_ref));
+      if (remaining.length === 0) {
+        delete this.state[key];
+      } else {
+        this.state[key] = { ...current, metas: remaining };
+      }
     }
 
     this.notify(joins, leaves);

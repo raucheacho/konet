@@ -74,22 +74,22 @@ defmodule KonetWeb.UserSocketTest do
              )
   end
 
-  test "with trust, the leftmost forwarded entry is the client" do
+  test "with trust, a client cannot forge its way to a fresh budget" do
     Application.put_env(:konet, :trust_proxy_headers, true)
 
     proxy = {10, 0, 0, 11}
-    chain = "192.0.2.7, 10.0.0.11, 10.0.0.12"
 
     assert {:ok, _} =
              connect(KonetWeb.UserSocket, %{"token" => token()},
-               connect_info: connect_info(proxy, [{"x-forwarded-for", chain}])
+               connect_info: connect_info(proxy, [{"x-forwarded-for", "192.0.2.7"}])
              )
 
-    # A second connection whose chain starts with the same client is refused,
-    # proving the bucket keyed on 192.0.2.7 and not on an intermediate hop.
+    # The same client puts a forged address in front; an appending proxy keeps
+    # it and adds the real one. Keyed on the leftmost entry, as it used to be,
+    # this got a fresh budget. Keyed on the entry the proxy wrote, it does not.
     assert {:error, %{reason: "rate_limited"}} =
              connect(KonetWeb.UserSocket, %{"token" => token()},
-               connect_info: connect_info(proxy, [{"x-forwarded-for", "192.0.2.7, 10.0.0.99"}])
+               connect_info: connect_info(proxy, [{"x-forwarded-for", "6.6.6.6, 192.0.2.7"}])
              )
   end
 

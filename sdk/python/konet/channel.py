@@ -19,12 +19,40 @@ _BINARY_MODES = ("exclusive", "multiplex")
 _BINARY_REF_PREFIX = "b"
 # Refusals of the same reason closer together than this are reported once.
 _BINARY_ERROR_INTERVAL = 1.0
+# Konet answers a broadcast only when it refuses it, so a send silent for this
+# long is assumed to have gone through and stops being tracked.
+_SEND_REPLY_GRACE = 10.0
 #: Handles an incoming binary frame.
 BinaryHandler = Callable[[bytes], Awaitable[None] | None]
 #: Handles an incoming binary frame and who sent it: the member's user id,
 #: stamped by the server, on a ``"multiplex"`` topic; ``""`` on an
 #: ``"exclusive"`` one, where the floor holder is the sender.
 BinarySenderHandler = Callable[[bytes, str], Awaitable[None] | None]
+
+
+class KonetRequestError(RuntimeError):
+    """A refused request — :meth:`Channel.acquire_floor`, :meth:`Channel.release_floor`.
+
+    A ``RuntimeError``, so code that caught one before keeps working. ``reason``
+    is the server's reason (``"floor_held"``, ``"not_holder"``,
+    ``"floor_disabled"``…) and ``holder`` names who holds the floor when the
+    reason is ``"floor_held"``::
+
+        try:
+            await channel.acquire_floor()
+        except KonetRequestError as exc:
+            if exc.reason == "floor_held":
+                print(f"{exc.holder} is talking")
+    """
+
+    def __init__(self, event: str, reason: str, holder: str | None = None) -> None:
+        self.event = event
+        self.reason = reason
+        self.holder = holder
+        message = f"{event} refused: {reason}"
+        if holder:
+            message += f" (held by {holder})"
+        super().__init__(message)
 
 
 class Channel:
@@ -64,6 +92,8 @@ class Channel:
         self._wants_join = False
         # When each binary refusal reason was last reported (monotonic seconds).
         self._binary_error_at: dict[str, float] = {}
+        # The sends still within _SEND_REPLY_GRACE, by ref: (event, payload, timer).
+        self._pending_sends: dict[str, tuple[str, Any, asyncio.TimerHandle]] = {}
 
     @property
     def binary_mode(self) -> BinaryMode | None:
@@ -150,13 +180,34 @@ class Channel:
         return off
 
     async def send(self, event: str, payload: Any = None) -> None:
+        """Broadcast an event to every member, the sender included.
+
+        The server does not acknowledge it. A refusal (``"rate_limited"``) is
+        reported as a ``"send_error"`` event carrying
+        ``{"topic", "event", "payload", "reason"}``.
+        """
         if self._state != "joined":
             raise RuntimeError(f"Channel {self.topic} is not joined")
 
         ref = self._next_ref()
-        await self._send_fn(
-            [self._join_ref, ref, self.topic, "broadcast", {"event": event, "payload": payload or {}}]
+        body = payload or {}
+        timer = asyncio.get_running_loop().call_later(
+            _SEND_REPLY_GRACE, self._pending_sends.pop, ref, None
         )
+        self._pending_sends[ref] = (event, body, timer)
+        try:
+            await self._send_fn(
+                [self._join_ref, ref, self.topic, "broadcast", {"event": event, "payload": body}]
+            )
+        except BaseException:
+            self._forget_send(ref)
+            raise
+
+    def _forget_send(self, ref: str) -> tuple[str, Any, asyncio.TimerHandle] | None:
+        pending = self._pending_sends.pop(ref, None)
+        if pending is not None:
+            pending[2].cancel()
+        return pending
 
     async def send_binary(self, event: str, data: bytes) -> None:
         """Send a binary frame — audio, or anything else at a media rate.
@@ -236,18 +287,14 @@ class Channel:
             reply = await asyncio.wait_for(fut, timeout=10.0)
         except asyncio.TimeoutError:
             self._reply_futures.pop(ref, None)
-            raise RuntimeError(f"{event} sans réponse") from None
+            raise RuntimeError(f"{event}: no reply") from None
         except ConnectionError:
             self._reply_futures.pop(ref, None)
             raise
 
         if reply.get("status") != "ok":
             refusal = reply.get("response") or {}
-            holder = refusal.get("holder")
-            reason = refusal.get("reason", "refusé")
-            if holder:
-                raise RuntimeError(f"{reason} (détenue par {holder})")
-            raise RuntimeError(f"{event} refusé ({reason})")
+            raise KonetRequestError(event, refusal.get("reason") or "refused", refusal.get("holder"))
 
         return reply.get("response") or {}
 
@@ -267,6 +314,11 @@ class Channel:
         # Anything waiting on a reply will never get one: the socket that
         # carried the request is gone. Fail them rather than let them sit until
         # their 10s timeout.
+        # A refusal can no longer arrive for a send on the dead socket.
+        sends, self._pending_sends = self._pending_sends, {}
+        for _event, _payload, timer in sends.values():
+            timer.cancel()
+
         pending, self._reply_futures = self._reply_futures, {}
         for fut in pending.values():
             if not fut.done():
@@ -299,6 +351,20 @@ class Channel:
 
         for handler, wants_sender in list(self._binary_handlers.get(event, [])):
             result = handler(data, sender) if wants_sender else handler(data)
+            if asyncio.iscoroutine(result):
+                asyncio.create_task(result)
+
+    def _send_refused(self, sent: tuple[str, Any, asyncio.TimerHandle], payload: Any) -> None:
+        """Report a refused send() as a ``"send_error"`` event."""
+        if not isinstance(payload, dict) or payload.get("status") == "ok":
+            return
+        response = payload.get("response")
+        reason = (response.get("reason") if isinstance(response, dict) else None) or "unknown"
+
+        event, body, _timer = sent
+        error = {"topic": self.topic, "event": event, "payload": body, "reason": reason}
+        for handler in list(self._handlers.get("send_error", [])):
+            result = handler(error)
             if asyncio.iscoroutine(result):
                 asyncio.create_task(result)
 
@@ -338,6 +404,10 @@ class Channel:
                 fut.set_result(payload if isinstance(payload, dict) else {})
             elif fut is None and isinstance(ref, str) and ref.startswith(_BINARY_REF_PREFIX):
                 self._binary_refused(payload)
+            elif fut is None:
+                sent = self._forget_send(ref)
+                if sent is not None:
+                    self._send_refused(sent, payload)
             return
 
         if event == "phx_error":

@@ -21,7 +21,7 @@ Quick start::
 """
 
 from .client import ConnectionStatus, KonetClient
-from .channel import BinaryMode, Channel
+from .channel import BinaryMode, Channel, KonetRequestError
 
-__all__ = ["KonetClient", "Channel", "BinaryMode", "ConnectionStatus"]
+__all__ = ["KonetClient", "Channel", "BinaryMode", "ConnectionStatus", "KonetRequestError"]
 __version__ = "0.1.0"

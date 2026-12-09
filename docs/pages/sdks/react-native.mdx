@@ -33,7 +33,11 @@ map.send('pos', { lat, lng, ts: Date.now() })
 ```
 
 Channels, presence, send errors and options are the core API — see the
-[JavaScript SDK](/sdks/javascript).
+[JavaScript SDK](/sdks/javascript). This package re-exports `KonetClient`,
+`Channel`, `Presence`, `KonetRequestError` and the core's types, so
+`error instanceof KonetRequestError` works with a single import.
+
+Install both packages at the same version: they are released together.
 
 ## What It Adds
 

@@ -41,6 +41,22 @@ type ServerConfig struct {
 	// AllowedOrigins is the WebSocket origin check: "*" (or empty) accepts any
 	// origin, otherwise a comma-separated list.
 	AllowedOrigins string `toml:"allowed_origins"`
+	// TrustProxyHeaders makes the per-IP limits read X-Forwarded-For. Only for
+	// a server behind a reverse proxy, which a local container is not.
+	TrustProxyHeaders bool `toml:"trust_proxy_headers,omitempty"`
+	// TrustedProxyHops is how many proxies append to X-Forwarded-For. 0 keeps
+	// the server default (1).
+	TrustedProxyHops int `toml:"trusted_proxy_hops,omitempty"`
+	// LogBroadcasts turns the per-broadcast entry of the Studio's Logs page on
+	// or off. Unset keeps the server default (on).
+	LogBroadcasts *bool `toml:"log_broadcasts,omitempty"`
+	// DataVolume, when set, is a Docker volume mounted at /data, where the
+	// server keeps a secret rotated from the Studio (KONET_SECRET_FILE). The
+	// rotation then survives a restart, and the file wins over jwt_secret
+	// above: copy the new keys from the Studio into [auth]. Empty (the default)
+	// keeps this file the only source of the secret, and a rotation lasts until
+	// the next `konet start`.
+	DataVolume string `toml:"data_volume,omitempty"`
 }
 
 type AuthConfig struct {
@@ -62,6 +78,14 @@ type LimitsConfig struct {
 	MessagesPerSecond    int `toml:"messages_per_second"`
 	ConnectionsPerMinute int `toml:"connections_per_minute"`
 	BinaryPerSecond      int `toml:"binary_per_second"`
+	// LoginsPerMinute bounds Studio sign-in attempts per IP.
+	LoginsPerMinute int `toml:"logins_per_minute,omitempty"`
+	// FloorMaxHoldMs is how long a floor may be held before the server frees it.
+	FloorMaxHoldMs int `toml:"floor_max_hold_ms,omitempty"`
+	// MultiplexMaxMembers caps the members of a multiplex topic. A pointer
+	// because 0 means something to the server (no ceiling): unset keeps its
+	// default (16), 0 is passed through.
+	MultiplexMaxMembers *int `toml:"multiplex_max_members,omitempty"`
 }
 
 // HistoryConfig controls the replay buffer. Limit 0 disables it, which is also
@@ -74,7 +98,14 @@ type HistoryConfig struct {
 type WebhooksConfig struct {
 	URL    string `toml:"url"`
 	Secret string `toml:"secret"`
+	// Retries is the total number of attempts per event (1 disables retrying).
+	Retries int `toml:"retries,omitempty"`
+	// Concurrency caps deliveries in flight; beyond it events are dropped.
+	Concurrency int `toml:"concurrency,omitempty"`
 }
+
+// SecretFile is where the server keeps a rotated secret when DataVolume is set.
+const SecretFile = "/data/jwt_secret"
 
 func Default() *Config {
 	return &Config{
@@ -149,10 +180,11 @@ func (c *Config) Image() string {
 
 // ServerEnv builds the container environment.
 //
-// Everything the server reads at runtime is representable here. It used to be a
-// hardcoded list of eight variables, which left history replay, origin
-// checking, the rate limits and webhooks unreachable from the CLI — so a
-// configuration could not be reproduced locally at all.
+// Every variable the server reads is representable here; config_test.go holds
+// the list and fails when the server gains one this does not pass. It used to
+// be a hardcoded list of eight, then fell behind again as the server grew: the
+// floor, multiplex, proxy, logging and webhook settings could not be
+// reproduced locally.
 func (c *Config) ServerEnv() []string {
 	env := []string{
 		"MIX_ENV=prod",
@@ -176,6 +208,24 @@ func (c *Config) ServerEnv() []string {
 	env = appendIfSet(env, "KONET_CONN_RATE_LIMIT", c.Limits.ConnectionsPerMinute)
 	env = appendIfSet(env, "KONET_RATE_LIMIT_BINARY", c.Limits.BinaryPerSecond)
 	env = appendIfSet(env, "KONET_HISTORY_TTL", c.History.TTLSeconds)
+	env = appendIfSet(env, "KONET_LOGIN_RATE_LIMIT", c.Limits.LoginsPerMinute)
+	env = appendIfSet(env, "KONET_FLOOR_MAX_HOLD_MS", c.Limits.FloorMaxHoldMs)
+	env = appendIfSet(env, "KONET_TRUSTED_PROXY_HOPS", c.Server.TrustedProxyHops)
+	env = appendIfSet(env, "KONET_WEBHOOK_RETRIES", c.Webhooks.Retries)
+	env = appendIfSet(env, "KONET_WEBHOOK_CONCURRENCY", c.Webhooks.Concurrency)
+
+	if c.Limits.MultiplexMaxMembers != nil && *c.Limits.MultiplexMaxMembers >= 0 {
+		env = append(env, "KONET_MULTIPLEX_MAX_MEMBERS="+strconv.Itoa(*c.Limits.MultiplexMaxMembers))
+	}
+	if c.Server.TrustProxyHeaders {
+		env = append(env, "KONET_TRUST_PROXY_HEADERS=true")
+	}
+	if c.Server.LogBroadcasts != nil {
+		env = append(env, "KONET_LOG_BROADCASTS="+strconv.FormatBool(*c.Server.LogBroadcasts))
+	}
+	if c.Server.DataVolume != "" {
+		env = append(env, "KONET_SECRET_FILE="+SecretFile)
+	}
 
 	// History is the exception: 0 is a meaningful value (disabled) and also the
 	// server default, so passing it explicitly costs nothing and makes the

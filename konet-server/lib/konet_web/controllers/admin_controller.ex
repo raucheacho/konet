@@ -45,16 +45,47 @@ defmodule KonetWeb.AdminController do
     end
   end
 
-  def broadcast(conn, %{"channel" => channel, "event" => event, "payload" => payload}) do
+  # Unlike a socket, this has no rate limit: only a service key reaches it, and
+  # that key already allows anything the API can do. The caller is a trusted
+  # backend; throttling it would drop its messages silently.
+  def broadcast(conn, params) do
     case require_service_key(conn) do
       {:ok, _claims} ->
-        KonetWeb.Endpoint.broadcast("room:#{channel}", event, payload)
-        Metrics.message_sent()
-        Konet.History.record(channel, event, payload)
-        json(conn, %{ok: true, channel: channel, event: event})
+        case broadcast_params(params) do
+          {:ok, channel, event, payload} ->
+            KonetWeb.Endpoint.broadcast("room:#{channel}", event, payload)
+            Metrics.message_sent()
+            Konet.History.record(channel, event, payload)
+            json(conn, %{ok: true, channel: channel, event: event})
+
+          {:error, reason} ->
+            # Phoenix used to answer a missing field with a 400 page that was
+            # not JSON (no matching action clause), and said nothing of which
+            # field was wrong.
+            conn |> put_status(:bad_request) |> json(%{error: reason})
+        end
 
       {:halt, conn} ->
         conn
+    end
+  end
+
+  defp broadcast_params(params) do
+    channel = params["channel"]
+    event = params["event"]
+
+    cond do
+      not (is_binary(channel) and channel != "") ->
+        {:error, "channel is required: a non-empty string, without the room: prefix"}
+
+      not (is_binary(event) and event != "") ->
+        {:error, "event is required: a non-empty string"}
+
+      not Map.has_key?(params, "payload") ->
+        {:error, "payload is required"}
+
+      true ->
+        {:ok, channel, event, params["payload"]}
     end
   end
 

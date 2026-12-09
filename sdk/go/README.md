@@ -77,7 +77,7 @@ chosen when the channel is created; every member must ask for the same one.
 // Push-to-talk — BinaryExclusive, the default: one sender at a time, by floor.
 ptt := client.Channel("room:team-42:ptt")
 _ = ptt.Subscribe(ctx)
-holder, err := ptt.AcquireFloor(ctx) // err names the holder if taken
+holder, err := ptt.AcquireFloor(ctx) // a *konet.RequestError, with .Holder, if taken
 _ = ptt.SendBinary("a", frame)       // frame is copied
 _ = ptt.ReleaseFloor(ctx)
 ptt.OnBinary("a", func(data []byte) {}) // synchronous, in arrival order

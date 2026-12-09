@@ -90,10 +90,12 @@ this to `AppState` for you.
 
 ## Presence
 
-Presence updates arrive as a `presence` event with the current member list:
+Presence updates arrive as a `presence` event with the current member list,
+one entry per user with one meta per connection:
 
 ```ts
 channel.on('presence', (users) => {
+  // users: [{ id: 'user_1', metas: [{ online_at, room, role }] }, ...]
   console.log('Online:', users.length)
 })
 
@@ -103,15 +105,26 @@ const users = channel.getPresence().list()
 
 ## Error Handling
 
-A join that the server refuses rejects the `subscribe()` promise:
+A join that the server refuses rejects the `subscribe()` promise with an `Error`
+whose message carries the server's reply, and emits an `error` event with that
+reply as an object:
 
 ```ts
+channel.on('error', (reply) => {
+  console.error('Join refused:', reply.reason) // e.g. "unauthorized", "topic_full"
+})
+
 try {
   await channel.subscribe()
 } catch (err) {
-  console.error('Join failed:', err.reason)
+  // err.message: 'Failed to join room:lobby: {"reason":"unauthorized"}'
 }
 ```
+
+The channel stays errored, and is joined again on the next reconnect. A refused
+**connection** (bad token, origin, connection limit) is not reported per channel:
+the client keeps reconnecting with backoff and reports `failed` through
+`onStatus` once `maxReconnectAttempts` are used up.
 
 Konet acknowledges a broadcast only when it **refuses** it — rate limiting, an
 unsupported payload. There is no ack on success, so `send()` stays
@@ -158,14 +171,20 @@ channel.on('a', (data: Uint8Array) => {
 
 try {
   await channel.acquireFloor()
-  channel.sendBinary('a', frame) // frame: Uint8Array
 } catch (error) {
   // someone else is talking: a KonetRequestError whose reason (and message)
   // is "floor_held" and whose holder names them
-} finally {
-  await channel.releaseFloor()
+  return
 }
+
+channel.sendBinary('a', frame) // frame: Uint8Array, every 20 ms while talking
+
+await channel.releaseFloor()
 ```
+
+Release only a floor you hold: `releaseFloor()` rejects with `not_holder`
+otherwise, for instance after the server swept a floor held longer than
+`KONET_FLOOR_MAX_HOLD_MS`. A request with no reply within 10 s rejects too.
 
 `sendBinary` copies its argument, so a caller may reuse one buffer for every
 frame — which an audio path does, every 20 ms.
