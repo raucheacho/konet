@@ -232,7 +232,10 @@ Une ligne par topic : `{topic, user_id, pid, depuis_monotone, depuis_horloge}`.
   la seule autorité. Si la ligne disparaît entre l'insertion ratée et la
   lecture, on réessaie, au plus 5 fois, puis on répond « tenu ».
 - **Prise répétée** par le détenteur : succès, avec le `since` **d'origine**.
-  Le webhook `floor_acquired` ne part que pour une vraie prise.
+  Le webhook `floor_acquired` ne part que pour une vraie prise. Venue d'une
+  autre connexion du même `sub`, elle **déplace** la prise sur cette connexion
+  (`take_over/7`, un `select_replace` sur la ligne entière) : un téléphone
+  reconnecté qui rappuie garde la parole quand son ancienne socket expire.
 - **Libération** par le seul détenteur (`not_holder` sinon), avec le moniteur
   retiré (sinon un canal qui appuie souvent empile un moniteur par appui).
 - **Toujours libéré** : à la mort du détenteur (moniteur, raison
@@ -245,7 +248,11 @@ Une ligne par topic : `{topic, user_id, pid, depuis_monotone, depuis_horloge}`.
   monotone du nœud).
 
 Le floor est indexé sur le `user_id`, pas sur la connexion : deux sockets du
-même `sub` partagent le floor (étape 15 de la conformance).
+même `sub` partagent le floor (étape 15 de la conformance). Mais seule la
+connexion qui le tient le libère en partant : `terminate/2` passe son pid à
+`Floor.release/3`. Avant la 0.7.1, fermer un autre onglet du même utilisateur,
+ou l'expiration de l'ancienne socket après une reconnexion, coupait la parole
+de celui qui parlait.
 
 **Piège.** Le `since` de l'annonce de libération est « maintenant », celui de
 l'annonce de prise est l'instant de la prise.

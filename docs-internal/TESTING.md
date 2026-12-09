@@ -86,6 +86,7 @@ le garde-fou : ne pas le supprimer pour faire passer un changement.
 | Historique jamais purgé | `history_test.exs` |
 | Récursion sans fin dans `Floor.acquire` sous contention | `floor_test.exs` |
 | Un moniteur de plus par appui sur le floor | `floor_test.exs` |
+| Un autre onglet ou une socket périmée du même utilisateur qui coupe la parole en se fermant | `floor_test.exs`, `room_channel_test.exs` |
 | `since` qui mélangeait horloge murale et monotone ; appui répété qui rapportait « maintenant » | `floor_test.exs` |
 | Balayages en `<` strict : un TTL ou une durée de 0 n'expirait rien | `floor_test.exs`, `history_test.exs` |
 | Détenteur expiré ou disparu retiré sans annonce : les autres le voyaient parler | `floor_test.exs` |

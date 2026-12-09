@@ -297,10 +297,14 @@ defmodule KonetWeb.RoomChannel do
     # someone as talking.
     #
     # Konet.BinaryMode needs no such call: it monitors this process.
+    #
+    # Only if this channel is the holder, not merely the same user: their
+    # other connection may be the one talking, and a stale socket timing out
+    # after a reconnect would otherwise cut it off.
     user_id = socket.assigns.user_id
 
     if socket.assigns[:binary_mode] == :exclusive &&
-         Konet.Floor.release(socket.topic, user_id) == :ok do
+         Konet.Floor.release(socket.topic, user_id, self()) == :ok do
       broadcast!(socket, "konet:floor", %{holder: nil, since: now_ms()})
     end
 
