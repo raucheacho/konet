@@ -113,12 +113,18 @@ Le geste : [GUIDE-DEVELOPPEUR.md](GUIDE-DEVELOPPEUR.md#4-publier-une-version).
 |---|---|---|---|
 | `release-cli.yml` | binaires (6 plateformes), cask Homebrew, manifeste Scoop, attestation de provenance | GitHub Releases, `raucheacho/homebrew-tap`, `raucheacho/scoop-bucket` | `HOMEBREW_TAP_TOKEN`, `SCOOP_BUCKET_TOKEN` |
 | `release-server.yml` | image amd64 + arm64 | `ghcr.io/raucheacho/konet` | `GITHUB_TOKEN` |
-| `release-sdk-js.yml` | `@raucheacho/konet-js` | npm | `NPM_TOKEN` |
-| `release-sdk-rn.yml` | `@raucheacho/konet-rn` | npm | `NPM_TOKEN` |
+| `release-sdk-js.yml` | `@raucheacho/konet-js` | npm, par publication de confiance (OIDC) | — |
+| `release-sdk-rn.yml` | `@raucheacho/konet-rn` | npm, par publication de confiance (OIDC) | — |
 | `release-sdk-python.yml` | `konet` | PyPI, par publication de confiance (OIDC) | — |
 | `release-sdk-go.yml` | le tag `sdk/go/vX.Y.Z` | le proxy des modules Go | `GITHUB_TOKEN` |
 
 Ce qu'il faut savoir de chacun :
+
+- **npm** : aucun jeton stocké. Chaque paquet déclare sur npmjs.com
+  (Settings, Trusted Publisher) le dépôt `raucheacho/konet` et son fichier de
+  workflow ; npm >= 11.5.1 (Node 24) est requis. Les deux workflows acceptent
+  aussi un lancement manuel avec un tag, pour republier un tag déjà poussé :
+  `gh workflow run release-sdk-js.yml -f tag=vX.Y.Z`.
 
 - **CLI** : GoReleaser tourne avec `workdir: konet-cli` et refuse les chemins
   hors de ce dossier, d'où les copies `konet-cli/README.md` et

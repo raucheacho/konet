@@ -2,6 +2,11 @@
   "name": "@raucheacho/konet-js",
   "version": "0.1.0",
   "description": "JavaScript SDK for Konet realtime infrastructure",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raucheacho/konet.git",
+    "directory": "sdk/js"
+  },
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",

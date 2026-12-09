@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  # Republishes an existing tag, e.g. when the tag-triggered run failed.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (e.g. v0.7.0)"
+        required: true
 
 permissions:
   contents: read
@@ -18,11 +24,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org/
 
       # The peer range on @raucheacho/konet-js is ">=", not a caret, so it stays
@@ -35,10 +43,14 @@ jobs:
       - name: Install and Build
         run: |
           npm ci --legacy-peer-deps
-          npm version ${GITHUB_REF_NAME#v} --no-git-tag-version
+          npm version ${TAG#v} --no-git-tag-version
+          # npm checks this against the OIDC claim; older tags predate the field.
+          npm pkg set repository.type=git repository.url=git+https://github.com/raucheacho/konet.git repository.directory=sdk/react-native
           npm run build
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
 
+      # Trusted publishing (OIDC): npm trusts this workflow file, so no token
+      # is stored. Needs npm >= 11.5.1, which Node 24 ships.
       - name: Publish to npm
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
