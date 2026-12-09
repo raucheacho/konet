@@ -14,6 +14,10 @@ Examples:
 - `room:project:42`
 - `room:user:123:inbox`
 
+Only `room:` topics exist. The identifier is everything after the first colon,
+further colons included, and it is what the HTTP API, the CLI, the Studio and
+webhooks call the room: `room:project:42` is the room `project:42`.
+
 ## Lifecycle
 
 ### Join
@@ -23,7 +27,12 @@ const channel = client.channel('room:lobby')
 await channel.subscribe()
 ```
 
-The server replies with `ok` or `error`. On join, presence is automatically tracked.
+The server replies `ok` or refuses with a reason (see
+[API Reference](/reference#errors)). Right after a successful join it pushes:
+
+1. `presence_state` — who is in the room, you included;
+2. `konet:history` — recent broadcasts, only when
+   [history](#history-replay) is enabled and the room has some.
 
 ### Broadcast
 
@@ -31,14 +40,16 @@ The server replies with `ok` or `error`. On join, presence is automatically trac
 channel.send('message', { text: 'Hello!' })
 ```
 
-Server handler:
+The server counts the message against your rate limit, records it in history
+when enabled, and relays it to **every** member of the room — including you.
+Filter your own messages out by an id you put in the payload if you do not want
+them back.
 
-```elixir
-def handle_in("broadcast", %{"event" => event, "payload" => payload}, socket) do
-  broadcast!(socket, event, payload)
-  {:noreply, socket}
-end
-```
+An accepted broadcast is not acknowledged; only a refusal (`rate_limited`) gets
+a reply, which the JavaScript SDK reports as a `send_error` event.
+
+Your backend can broadcast too, without a socket: `POST /api/broadcast` with the
+service key — see [API Reference](/reference#post-apibroadcast).
 
 ### Listen
 
@@ -54,6 +65,8 @@ channel.on('message', (payload) => {
 channel.unsubscribe()
 ```
 
+Closing the connection leaves every room it had joined.
+
 ## Authorization
 
 Rooms are open by default: any client connecting with a valid token can join any `room:*` topic. This is fine for public channels.
@@ -63,6 +76,9 @@ To make a channel private, mint the client's token with a `channels` claim (see 
 ```json
 { "status": "error", "response": { "reason": "unauthorized" } }
 ```
+
+The claim controls who may **join**. Once joined, any member may broadcast to the
+room.
 
 ## History Replay
 
@@ -74,7 +90,13 @@ channel.on("konet:history", ({ messages }) => {
 })
 ```
 
-This is a replay buffer, not storage — it survives an empty room (an agent can broadcast before anyone is listening) but not a server restart. It is off by default.
+Register the handler before calling `subscribe()`, since the push follows the
+join immediately.
+
+This is a replay buffer, not storage — it survives an empty room (an agent can
+broadcast before anyone is listening) but not a server restart. A room's buffer
+is dropped `KONET_HISTORY_TTL` seconds (default 900) after its last message. It
+is off by default. Binary frames are never recorded.
 
 ## Binary Frames
 
@@ -89,5 +111,8 @@ Each socket may send up to `KONET_RATE_LIMIT` broadcasts per second (default 60)
 ```json
 { "status": "error", "response": { "reason": "rate_limited" } }
 ```
+
+The limit is per socket, not per room: one connection broadcasting to three
+rooms shares one budget.
 
 Binary frames have a separate budget — see [Binary Frames & Floor Control](/reference/binary#rate-limiting).

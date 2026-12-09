@@ -1,6 +1,8 @@
 # Studio
 
-Studio is a built-in LiveView dashboard for monitoring and managing your Konet server in real time.
+Studio is a built-in LiveView dashboard for monitoring and managing your Konet
+server in real time. It is served by the server itself, at `/studio` on the same
+port, and needs no outbound network access.
 
 ## Launch
 
@@ -8,7 +10,8 @@ Studio is a built-in LiveView dashboard for monitoring and managing your Konet s
 konet studio
 ```
 
-This opens `http://localhost:4000/studio` in your browser.
+This opens `http://localhost:4000/studio` in your browser (the host and port
+come from `konet.config.toml`).
 
 ## Sections
 
@@ -17,43 +20,62 @@ This opens `http://localhost:4000/studio` in your browser.
 Live metrics at a glance:
 
 - **Active Connections** — current WebSocket clients
-- **Messages/min** — throughput counter
-- **Channels** — number of active channel topics
-- **Uptime** — server runtime
+- **Messages / sec** — messages received in the last second
+- **Total Messages** — since the server started
+- **Uptime** — since the server started
 
 ### Channels
 
-Browse active rooms, view subscriber counts, and inspect individual channel state.
+Active rooms and their subscriber counts, updated as members join and leave.
 
 ### Presence
 
-See who is online in each room. Presence entries include metadata such as `online_at` and custom roles.
+Who is online in each room, with the metadata the server tracks: `online_at`,
+`room` and `role`.
 
 ### Broadcast
 
-Send manual messages to any channel from the UI. Useful for debugging and testing integrations.
+Send a message to any room from the UI — useful for debugging and testing
+integrations. Type the room **without** the `room:` prefix: `lobby` reaches
+`room:lobby`. The payload must be valid JSON. Like a client's broadcast, it is
+recorded in [history](/reference/channels#history-replay) when that is enabled.
 
 ```
-Channel: room:lobby
+Channel: lobby
 Event:   ping
 Payload: {"hello": "from studio"}
 ```
 
 ### Keys
 
-View your `anon` and `service` keys and the JWT secret they're signed with. "Rotate Secret"
-regenerates the JWT secret and both keys together — Konet uses one shared signing secret, so
-there's no way to invalidate a single key without the others.
+Shows the `anon` and `service` keys from `KONET_ANON_KEY` and
+`KONET_SERVICE_KEY`, and the JWT secret they are signed with, masked until you
+reveal it.
+
+**Rotate Secret** generates a new JWT secret and both keys together — Konet uses
+one shared signing secret, so there is no way to invalidate a single key without
+the others. Every token signed with the old secret stops working at once. The
+page then says what happened to the new secret: written to `KONET_SECRET_FILE`
+(it survives restarts), not written because that file could not be saved, or
+kept in memory only because `KONET_SECRET_FILE` is unset (a restart reverts to
+the old secret).
 
 ### Logs
 
-Real-time stream of join, leave, and broadcast events with timestamps.
+The last 100 server events, then a live stream: `join`, `leave`, `join_denied`
+(a token not allowed in that room), `broadcast`, `floor_acquire`,
+`floor_release`, and `unhandled_in` (an event the server does not understand).
+Broadcast entries can be turned off with `KONET_LOG_BROADCASTS=false`.
 
 ## Authentication
 
 Studio is gated by a separate password, not your `anon`/`service` keys — set `KONET_STUDIO_PASSWORD`
 to require sign-in at `/studio/login`. `docker-compose.yml` requires it and will not start without
 one.
+
+Sign-in attempts are limited per IP (`KONET_LOGIN_RATE_LIMIT`, 10 a minute).
+A session is tied to the password: changing `KONET_STUDIO_PASSWORD` and
+restarting signs every open session out.
 
 If it's unset (running the image directly, or local dev), the Studio has no login at all. The server
 logs a warning at boot, and the **Keys** page shows only the anon key: the service key is masked, the

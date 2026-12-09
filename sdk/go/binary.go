@@ -29,7 +29,7 @@ const (
 )
 
 // ErrShortFrame reports a frame that ended before its declared fields did.
-var ErrShortFrame = errors.New("konet: trame binaire tronquée")
+var ErrShortFrame = errors.New("konet: truncated binary frame")
 
 // BinaryFrame is a decoded binary message from the server.
 type BinaryFrame struct {

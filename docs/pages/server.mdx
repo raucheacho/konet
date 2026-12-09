@@ -2,71 +2,62 @@
 
 The Konet Server is an Elixir/Phoenix application packaged as a Docker image. It exposes WebSocket endpoints, handles JWT authentication, tracks presence, and serves the Studio dashboard.
 
+It has no database: every piece of state — presence, channel counts, floors,
+history, Studio logs — lives in memory and is gone after a restart. It runs as a
+single node; two instances behind a load balancer would not share any of it.
+
 ## Architecture
 
 ```
-┌─────────────────────────────────────┐
-│           Konet Server              │
-│  ┌─────────┐  ┌─────────────────┐  │
-│  │ Bandit  │  │  Phoenix PubSub │  │
-│  │ Endpoint│  │  Presence       │  │
-│  └────┬────┘  │  RateLimiter    │  │
-│       │       │  ChannelRegistry│  │
-│       │       └─────────────────┘  │
-│  WebSocket /socket                 │
-│  HTTP      /api/*                  │
-│  LiveView  /studio                 │
-└─────────────────────────────────────┘
+┌──────────────────────────────────────────┐
+│               Konet Server               │
+│  ┌──────────┐  ┌──────────────────────┐  │
+│  │  Bandit  │  │ Phoenix PubSub       │  │
+│  │ Endpoint │  │ Presence             │  │
+│  └────┬─────┘  │ RateLimiter          │  │
+│       │        │ ChannelRegistry      │  │
+│       │        │ Floor · BinaryMode   │  │
+│       │        │ History · Webhooks   │  │
+│       │        └──────────────────────┘  │
+│  WebSocket  /socket                      │
+│  HTTP       /api/*  /metrics             │
+│  LiveView   /studio                      │
+└──────────────────────────────────────────┘
 ```
 
 ## Environment Variables
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
+| `KONET_JWT_SECRET` | **Yes** | — | Secret every token is signed with |
+| `SECRET_KEY_BASE` | **Yes** | — | Phoenix secret (Studio session cookie) |
+| `KONET_STUDIO_PASSWORD` | **Yes** for anything reachable | — | Studio login; unset leaves the Studio open |
 | `KONET_HOST` | No | `localhost` | Public hostname used in generated URLs |
 | `KONET_PORT` | No | `4000` | HTTP port |
-| `KONET_JWT_SECRET` | **Yes** | — | Secret for token signing |
-| `KONET_ANON_KEY` | No | — | Default anonymous key |
-| `KONET_SERVICE_KEY` | No | — | Admin service key |
-| `SECRET_KEY_BASE` | **Yes** | — | Phoenix secret |
 
 See [Configuration](/server/configuration) for the complete list (limits,
-webhooks, origins, Studio password).
+history, webhooks, origins, proxies).
 
 ## Configuration File
 
 For local development the CLI manages a `konet.config.toml` and maps it onto the
-env vars above when it starts the container:
-
-```toml
-[server]
-host = "localhost"
-port = 4000
-mode = "docker"
-
-[auth]
-anon_key = "..."
-service_key = "..."
-jwt_secret = "..."
-secret_key_base = "..."
-
-[studio]
-password = ""   # empty = no Studio login in local dev
-```
+env vars when it starts the container — see
+[Configuration](/server/configuration#konetconfigtoml-cli-local-dev).
 
 ## Docker Compose
 
-```yaml
-version: "3.9"
-services:
-  konet-server:
-    build: ./konet-server
-    ports:
-      - "4000:4000"
-    environment:
-      KONET_JWT_SECRET: ${KONET_JWT_SECRET}
-      SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+The repository's
+[`docker-compose.yml`](https://github.com/raucheacho/konet/blob/main/docker-compose.yml)
+is the reference deployment. It runs the published image, refuses to start
+without `KONET_JWT_SECRET`, `SECRET_KEY_BASE` and `KONET_STUDIO_PASSWORD`, and
+keeps a rotated secret on a `konet-data` volume:
+
+```bash
+curl -O https://raw.githubusercontent.com/raucheacho/konet/main/docker-compose.yml
+docker compose up -d   # reads the three required values from .env
 ```
+
+See [Deployment](/server/deployment) for Coolify, Dokploy and a plain VPS.
 
 ## In this section
 

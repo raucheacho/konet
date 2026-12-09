@@ -63,6 +63,19 @@ await channel.send(event, payload)
 await channel.unsubscribe()
 ```
 
+Handlers may be plain functions or coroutines; a coroutine is scheduled as a
+task. Presence arrives as the raw `presence_state` and `presence_diff` events —
+see [Presence](/reference/presence).
+
+`send()` is fire-and-forget: the server does not acknowledge an accepted
+broadcast. One it refuses (`rate_limited`, over `KONET_RATE_LIMIT`) is reported
+on the channel as a `send_error` event. While the socket is down, `send()`
+raises.
+
+```python
+channel.on("send_error", lambda e: print("dropped", e["event"], e["reason"]))
+```
+
 ## Testing
 
 ```bash
@@ -84,14 +97,24 @@ def on_frame(data: bytes) -> None:
 
 channel.on_binary("a", on_frame)
 
+from konet import KonetRequestError
+
 try:
     await channel.acquire_floor()
-    await channel.send_binary("a", frame)
-except RuntimeError as error:
-    ...  # someone else is talking; the error names them
-finally:
-    await channel.release_floor()
+except KonetRequestError as error:
+    if error.reason == "floor_held":
+        print(f"{error.holder} is talking")
+    return
+
+await channel.send_binary("a", frame)  # every 20 ms while talking
+await channel.release_floor()
 ```
+
+Floor refusals raise `KonetRequestError` (a `RuntimeError`), with the server's
+`reason` and, for `floor_held`, the `holder`. `release_floor()` raises `not_holder` when the floor is
+no longer yours — after the server swept a hold longer than
+`KONET_FLOOR_MAX_HOLD_MS`, for instance. A request with no reply within 10 s
+raises too.
 
 `send_binary` copies its argument, so a caller may reuse one buffer for every
 frame.

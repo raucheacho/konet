@@ -112,6 +112,9 @@ type StartOptions struct {
 	Port  int
 	// Env is the full container environment, built by config.Config.ServerEnv.
 	Env []string
+	// DataVolume, when set, is a named volume mounted at /data, where the
+	// server writes a rotated secret. Empty mounts nothing.
+	DataVolume string
 }
 
 func (c *Client) ImageExists(ctx context.Context, img string) (bool, error) {
@@ -161,6 +164,7 @@ func (c *Client) Start(ctx context.Context, opts StartOptions) error {
 				hostPort: []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: portStr}},
 			},
 			RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
+			Binds:         dataBinds(opts.DataVolume),
 		},
 		nil, nil, ContainerName,
 	)
@@ -172,6 +176,16 @@ func (c *Client) Start(ctx context.Context, opts StartOptions) error {
 		return fmt.Errorf("start container: %w", err)
 	}
 	return nil
+}
+
+// dataBinds mounts the named volume at /data. Docker creates the volume on
+// first use, and a fresh named volume takes the image's /data, which the image
+// hands to the user the server runs as.
+func dataBinds(volume string) []string {
+	if volume == "" {
+		return nil
+	}
+	return []string{volume + ":/data"}
 }
 
 // removeIfExists deletes any container named ContainerName, running or not.

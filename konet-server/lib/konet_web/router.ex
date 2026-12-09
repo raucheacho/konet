@@ -55,7 +55,7 @@ defmodule KonetWeb.Router do
   defp check_studio_auth(conn, _opts) do
     cond do
       not Konet.Auth.studio_auth_enabled?() -> conn
-      get_session(conn, :studio_authenticated) -> conn
+      Konet.Auth.valid_studio_session?(get_session(conn, :studio_session)) -> conn
       true -> conn |> redirect(to: "/studio/login") |> halt()
     end
   end

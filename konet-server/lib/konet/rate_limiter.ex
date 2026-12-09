@@ -6,6 +6,7 @@ defmodule Konet.RateLimiter do
   @default_messages_per_second 60
   # 50 frames/s at a 20 ms frame size, plus headroom for a client that batches.
   @default_binary_per_second 120
+  @default_logins_per_minute 10
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
@@ -35,6 +36,18 @@ defmodule Konet.RateLimiter do
     if count <= max_binary_per_second(), do: :ok, else: {:error, :rate_limited}
   end
 
+  # Studio sign-in attempts. Without it the password could be guessed as fast
+  # as the server answers; ten a minute is plenty for a person and slow for a
+  # script.
+  def check_login(ip) do
+    key = {:login, ip, minute()}
+    count = :ets.update_counter(@table, key, {2, 1}, {key, 0})
+    if count <= max_logins_per_minute(), do: :ok, else: {:error, :rate_limited}
+  end
+
+  defp max_logins_per_minute,
+    do: Application.get_env(:konet, :rate_limit_login, @default_logins_per_minute)
+
   defp max_connections_per_minute,
     do: Application.get_env(:konet, :rate_limit_connections, @default_connections_per_minute)
 
@@ -62,6 +75,7 @@ defmodule Konet.RateLimiter do
 
     :ets.select_delete(@table, [
       {{{:conn, :_, :"$1"}, :_}, [{:<, :"$1", minute}], [true]},
+      {{{:login, :_, :"$1"}, :_}, [{:<, :"$1", minute}], [true]},
       {{{:msg, :_, :"$1"}, :_}, [{:<, :"$1", second}], [true]},
       {{{:bin, :_, :"$1"}, :_}, [{:<, :"$1", second}], [true]}
     ])

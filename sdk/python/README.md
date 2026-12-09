@@ -54,7 +54,7 @@ chosen when the channel is created; every member must ask for the same one.
 # Push-to-talk — "exclusive", the default: one sender at a time, by floor.
 ptt = client.channel("room:team-42:ptt")
 await ptt.subscribe()
-await ptt.acquire_floor()           # raises, naming the holder, if taken
+await ptt.acquire_floor()           # raises KonetRequestError (.holder) if taken
 await ptt.send_binary("a", frame)   # frame: bytes
 await ptt.release_floor()
 ptt.on_binary("a", lambda data: ...)

@@ -71,6 +71,38 @@ defmodule Konet.Auth do
   def verify_studio_password(_), do: false
 
   @doc """
+  What a signed-in Studio session stores: a fingerprint of the current
+  password, not a bare "signed in" flag. A session is valid only while the
+  fingerprint matches, so changing `KONET_STUDIO_PASSWORD` signs every open
+  session out; with the flag, they stayed valid until `SECRET_KEY_BASE`
+  changed. Keyed with `SECRET_KEY_BASE` because the session cookie is signed,
+  not encrypted: whoever holds a cookie can read it, and a plain hash of the
+  password would be open to an offline guess.
+  """
+  def studio_session_token do
+    case studio_password() do
+      p when is_binary(p) and p != "" ->
+        :crypto.mac(:hmac, :sha256, secret_key_base(), "konet-studio-session:" <> p)
+        |> Base.url_encode64(padding: false)
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "Whether a session's stored token still matches the current password."
+  def valid_studio_session?(token) when is_binary(token) do
+    case studio_session_token() do
+      nil -> false
+      current -> Plug.Crypto.secure_compare(current, token)
+    end
+  end
+
+  def valid_studio_session?(_), do: false
+
+  defp secret_key_base, do: KonetWeb.Endpoint.config(:secret_key_base)
+
+  @doc """
   Rotates the JWT signing secret and re-signs anon_key/service_key with it.
 
   This immediately invalidates every previously issued token — there is no way

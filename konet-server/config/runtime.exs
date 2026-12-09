@@ -40,12 +40,70 @@ parse_bool = fn var, default ->
   end
 end
 
+# A value that is not an integer stops the boot rather than running with a
+# limit nobody chose, and the message names the variable: a bare
+# String.to_integer error said neither which one nor why. The usual culprit is
+# a comment pasted after the value ("60  # per second") into a platform's
+# environment editor, which, unlike compose, keeps it.
 parse_int = fn var, default ->
   case System.get_env(var) do
-    nil -> default
-    "" -> default
-    raw -> String.to_integer(raw)
+    nil ->
+      default
+
+    raw ->
+      case String.trim(raw) do
+        "" ->
+          default
+
+        trimmed ->
+          case Integer.parse(trimmed) do
+            {value, ""} -> value
+            _ -> raise "environment variable #{var} must be an integer, got: #{inspect(raw)}"
+          end
+      end
   end
+end
+
+# Everything below is read the same way in dev and prod. It used to be written
+# out twice, once per block, and a variable added to one block only had no
+# effect in the other (KONET_PORT and KONET_HOST were read in prod only for a
+# while). The two blocks further down keep only what really differs.
+if config_env() in [:dev, :prod] do
+  config :konet,
+    studio_password: System.get_env("KONET_STUDIO_PASSWORD"),
+    rate_limit_messages: parse_int.("KONET_RATE_LIMIT", 60),
+    rate_limit_connections: parse_int.("KONET_CONN_RATE_LIMIT", 200),
+    # Binary frames arrive at a media rate, not a message rate: 20 ms frames
+    # are 50 per second on their own. Sharing the message budget would have a
+    # talker starve their own non-media events.
+    rate_limit_binary: parse_int.("KONET_RATE_LIMIT_BINARY", 120),
+    # Studio login attempts per IP per minute.
+    rate_limit_login: parse_int.("KONET_LOGIN_RATE_LIMIT", 10),
+    floor_max_hold_ms: parse_int.("KONET_FLOOR_MAX_HOLD_MS", 30_000),
+    history_limit: parse_int.("KONET_HISTORY_LIMIT", 0),
+    # How long a room's replay buffer outlives its last message. Bounds the
+    # table for workloads that mint many short-lived room names.
+    history_ttl_seconds: parse_int.("KONET_HISTORY_TTL", 900),
+    # Only set this when a reverse proxy really is in front: it makes the
+    # per-IP connection limit read X-Forwarded-For, which a direct client
+    # could otherwise forge to get its own private budget.
+    trust_proxy_headers: parse_bool.("KONET_TRUST_PROXY_HEADERS", false),
+    # How many trusted proxies stand in front, each appending one entry to
+    # X-Forwarded-For. The client is the entry this far from the end.
+    trusted_proxy_hops: parse_int.("KONET_TRUSTED_PROXY_HOPS", 1),
+    # Logging every accepted broadcast makes Konet.LogBuffer the serialization
+    # point for the whole server under load. Off is the high-throughput
+    # setting; join/leave and floor entries are unaffected either way.
+    log_broadcasts: parse_bool.("KONET_LOG_BROADCASTS", true),
+    webhook_url: System.get_env("KONET_WEBHOOK_URL"),
+    webhook_secret: System.get_env("KONET_WEBHOOK_SECRET"),
+    # Total attempts per event, not extra ones. 1 disables retrying.
+    webhook_retries: parse_int.("KONET_WEBHOOK_RETRIES", 3),
+    # Deliveries in flight at once; beyond it an event is dropped and logged.
+    webhook_concurrency: parse_int.("KONET_WEBHOOK_CONCURRENCY", 50),
+    # Members of one multiplex topic; every one of them may send, and the
+    # fan-out grows with the square of the count. 0 removes the ceiling.
+    multiplex_max_members: parse_int.("KONET_MULTIPLEX_MAX_MEMBERS", 16)
 end
 
 if config_env() == :prod do
@@ -60,7 +118,7 @@ if config_env() == :prod do
       raise "environment variable KONET_JWT_SECRET is missing."
 
   host = System.get_env("KONET_HOST", "localhost")
-  port = String.to_integer(System.get_env("KONET_PORT", "4000"))
+  port = parse_int.("KONET_PORT", 4000)
 
   allowed_origins = parse_origins.(System.get_env("KONET_ALLOWED_ORIGINS"))
 
@@ -77,36 +135,7 @@ if config_env() == :prod do
     secret_file: secret_file,
     jwt_secret: jwt_secret,
     anon_key: System.get_env("KONET_ANON_KEY"),
-    service_key: System.get_env("KONET_SERVICE_KEY"),
-    studio_password: System.get_env("KONET_STUDIO_PASSWORD"),
-    rate_limit_messages: parse_int.("KONET_RATE_LIMIT", 60),
-    rate_limit_connections: parse_int.("KONET_CONN_RATE_LIMIT", 200),
-    # Binary frames arrive at a media rate, not a message rate: 20 ms frames
-    # are 50 per second on their own. Sharing the message budget would have a
-    # talker starve their own non-media events.
-    rate_limit_binary: parse_int.("KONET_RATE_LIMIT_BINARY", 120),
-    floor_max_hold_ms: parse_int.("KONET_FLOOR_MAX_HOLD_MS", 30_000),
-    history_limit: parse_int.("KONET_HISTORY_LIMIT", 0),
-    # How long a room's replay buffer outlives its last message. Bounds the
-    # table for workloads that mint many short-lived room names.
-    history_ttl_seconds: parse_int.("KONET_HISTORY_TTL", 900),
-    # Only set this when a reverse proxy really is in front: it makes the
-    # per-IP connection limit read X-Forwarded-For, which a direct client
-    # could otherwise forge to get its own private budget.
-    trust_proxy_headers: parse_bool.("KONET_TRUST_PROXY_HEADERS", false),
-    # Logging every accepted broadcast makes Konet.LogBuffer the serialization
-    # point for the whole server under load. Off is the high-throughput
-    # setting; join/leave and floor entries are unaffected either way.
-    log_broadcasts: parse_bool.("KONET_LOG_BROADCASTS", true),
-    webhook_url: System.get_env("KONET_WEBHOOK_URL"),
-    webhook_secret: System.get_env("KONET_WEBHOOK_SECRET"),
-    # Total attempts per event, not extra ones. 1 disables retrying.
-    webhook_retries: parse_int.("KONET_WEBHOOK_RETRIES", 3),
-    # Deliveries in flight at once; beyond it an event is dropped and logged.
-    webhook_concurrency: parse_int.("KONET_WEBHOOK_CONCURRENCY", 50),
-    # Members of one multiplex topic; every one of them may send, and the
-    # fan-out grows with the square of the count. 0 removes the ceiling.
-    multiplex_max_members: parse_int.("KONET_MULTIPLEX_MAX_MEMBERS", 16)
+    service_key: System.get_env("KONET_SERVICE_KEY")
 end
 
 if config_env() == :dev do
@@ -116,7 +145,7 @@ if config_env() == :dev do
   # dev.exs. That kind of drift between the two blocks is invisible until it
   # wastes an afternoon.
   config :konet, KonetWeb.Endpoint,
-    http: [ip: {0, 0, 0, 0}, port: String.to_integer(System.get_env("KONET_PORT", "4000"))],
+    http: [ip: {0, 0, 0, 0}, port: parse_int.("KONET_PORT", 4000)],
     url: [host: System.get_env("KONET_HOST", "localhost")],
     secret_key_base:
       System.get_env(
@@ -155,34 +184,5 @@ if config_env() == :dev do
   config :konet,
     jwt_secret: dev_jwt_secret,
     secret_file: dev_secret_file,
-    allowed_origins: nil,
-    studio_password: System.get_env("KONET_STUDIO_PASSWORD"),
-    rate_limit_messages: parse_int.("KONET_RATE_LIMIT", 60),
-    rate_limit_connections: parse_int.("KONET_CONN_RATE_LIMIT", 200),
-    # Binary frames arrive at a media rate, not a message rate: 20 ms frames
-    # are 50 per second on their own. Sharing the message budget would have a
-    # talker starve their own non-media events.
-    rate_limit_binary: parse_int.("KONET_RATE_LIMIT_BINARY", 120),
-    floor_max_hold_ms: parse_int.("KONET_FLOOR_MAX_HOLD_MS", 30_000),
-    history_limit: parse_int.("KONET_HISTORY_LIMIT", 0),
-    # How long a room's replay buffer outlives its last message. Bounds the
-    # table for workloads that mint many short-lived room names.
-    history_ttl_seconds: parse_int.("KONET_HISTORY_TTL", 900),
-    # Only set this when a reverse proxy really is in front: it makes the
-    # per-IP connection limit read X-Forwarded-For, which a direct client
-    # could otherwise forge to get its own private budget.
-    trust_proxy_headers: parse_bool.("KONET_TRUST_PROXY_HEADERS", false),
-    # Logging every accepted broadcast makes Konet.LogBuffer the serialization
-    # point for the whole server under load. Off is the high-throughput
-    # setting; join/leave and floor entries are unaffected either way.
-    log_broadcasts: parse_bool.("KONET_LOG_BROADCASTS", true),
-    webhook_url: System.get_env("KONET_WEBHOOK_URL"),
-    webhook_secret: System.get_env("KONET_WEBHOOK_SECRET"),
-    # Total attempts per event, not extra ones. 1 disables retrying.
-    webhook_retries: parse_int.("KONET_WEBHOOK_RETRIES", 3),
-    # Deliveries in flight at once; beyond it an event is dropped and logged.
-    webhook_concurrency: parse_int.("KONET_WEBHOOK_CONCURRENCY", 50),
-    # Members of one multiplex topic; every one of them may send, and the
-    # fan-out grows with the square of the count. 0 removes the ceiling.
-    multiplex_max_members: parse_int.("KONET_MULTIPLEX_MAX_MEMBERS", 16)
+    allowed_origins: nil
 end

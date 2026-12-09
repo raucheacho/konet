@@ -13,14 +13,14 @@ What it exercises, end to end:
 | "N online" counter | **Presence** |
 | Emojis flying across the screen | **Broadcast** |
 | Chat backlog when you join late | **History** replay (`konet:history`) |
-| A 🤖 that moves, reacts and chats | Cross-runtime channel (JS + Python SDK) |
+| A bot that moves, reacts and chats | Cross-runtime channel (JS + Python SDK) |
 | The Studio link in the top bar | **Studio** dashboard |
 
 ## Prerequisites
 
 - A running Konet server (`konet start`) — see the repo root README.
 - Your **`anon_key`** — generate it with `konet keys generate`, or copy it from
-  Studio → Keys. Both the web app and the agent connect with it.
+  the Studio's Keys page. Both the web app and the agent connect with it.
 - Node 18+ and Python 3.10+.
 
 > **Tip — enable the chat backlog.** History replay is off by default. Start the
@@ -49,7 +49,7 @@ pip install -e ../../../sdk/python     # installs the `konet` SDK
 KONET_TOKEN=<your anon_key> python agent.py
 ```
 
-The 🤖 appears in every open browser, gliding around and chatting.
+The bot appears in every open browser, gliding around and chatting.
 
 ## How it works
 

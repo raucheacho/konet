@@ -78,7 +78,22 @@ var msg MyType
 err := konet.MarshalPayload(payload, &msg)
 ```
 
-> Presence tracking is currently available in the JavaScript SDK only.
+Presence arrives as the raw `presence_state` and `presence_diff` events,
+registered with `On` — see [Presence](/reference/presence).
+
+`Send` is fire-and-forget: the server does not acknowledge an accepted
+broadcast. One it refuses (`rate_limited`, over `KONET_RATE_LIMIT`) is reported
+on the channel as a `konet.SendError`:
+
+```go
+channel.On("send_error", func(p interface{}) {
+    e := p.(konet.SendError)
+    log.Printf("dropped %s: %s", e.Event, e.Reason) // "rate_limited"
+})
+```
+
+`On` handlers each run on their own goroutine, so two events can be handled out
+of order. Binary handlers are the exception, see below.
 
 ## Binary Frames & Floor Control
 
@@ -96,8 +111,12 @@ channel.OnBinary("a", func(data []byte) {
 })
 
 holder, err := channel.AcquireFloor(ctx)
+var refused *konet.RequestError
+if errors.As(err, &refused) && refused.Reason == "floor_held" {
+    log.Printf("%s is talking", refused.Holder)
+    return nil
+}
 if err != nil {
-    // someone else is talking; the error names them
     return err
 }
 _ = holder
@@ -110,7 +129,13 @@ return channel.ReleaseFloor(ctx)
 ```
 
 `SendBinary` copies its argument, so a caller may reuse one buffer for every
-frame.
+frame. While the socket is down it returns an error and the frame is dropped.
+
+A floor refusal is a `*konet.RequestError` carrying the server's `Reason` and,
+for `floor_held`, the `Holder`. `ReleaseFloor` fails with `not_holder` when the floor
+is no longer yours — after the server swept a hold longer than
+`KONET_FLOOR_MAX_HOLD_MS`, for instance. A request whose socket closes before the
+reply fails with `konet.ErrSocketClosed`.
 
 A refused frame — no floor, or over the rate limit — is reported on the channel
 as a `konet.BinaryError`, at most once per reason per second:

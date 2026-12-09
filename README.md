@@ -12,7 +12,7 @@ Konet is a lightweight, self-hosted alternative to managed realtime services. It
 - **Binary frames** — media-rate transport, either exclusive (floor control, for push-to-talk) or multiplex (every member sends at once, for calls)  
 - **JWT Auth** — stateless HMAC tokens, with per-channel scoping via token claims  
 - **Rate Limiting** — per-socket message and per-IP connection throttling  
-- **Webhooks** — POST channel/member lifecycle events to your backend, optionally HMAC-signed  
+- **Webhooks** — POST room, member and floor events to your backend, optionally HMAC-signed, retried on failure  
 - **Prometheus Metrics** — `/metrics` endpoint for connections, channels, and throughput  
 - **Studio Dashboard** — LiveView admin UI for monitoring, keys, and broadcast  
 
@@ -63,12 +63,15 @@ docker run -d --name konet -p 4000:4000 \
 
 ## SDKs
 
-| Language | Package | Status |
-|----------|---------|--------|
-| JavaScript | `@raucheacho/konet-js` | ✅ |
-| React Native | `@raucheacho/konet-rn` | ✅ |
-| Go | `github.com/raucheacho/konet/sdk/go` | ✅ |
-| Python | `konet` | ✅ |
+| Language | Package |
+|----------|---------|
+| JavaScript | `@raucheacho/konet-js` |
+| React Native | `@raucheacho/konet-rn` |
+| Go | `github.com/raucheacho/konet/sdk/go` |
+| Python | `konet` |
+
+Every package, the CLI and the server image are released together from one
+`v*` tag, with the same version number.
 
 ## Documentation
 
@@ -88,6 +91,8 @@ push, so a broken page fails the build rather than shipping.
 
 The deploy sets `NEXT_PUBLIC_BASE_PATH` because a project site is served under
 `/konet`. Locally it is unset, so the dev server stays at `/`.
+
+Contributor documentation (in French) lives in [`./docs-internal`](./docs-internal).
 
 ## License
 

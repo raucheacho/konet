@@ -11,7 +11,7 @@ Run:
 Options via env:
     KONET_URL        default ws://localhost:4000/socket
     KONET_TOKEN      required — your anon_key
-    AGENT_COUNT      number of bots to spawn       (default 1000)
+    AGENT_COUNT      number of bots to spawn       (default 50)
     REACTION_SPEED   seconds between reactions      (default 0.3)
     CURSOR_SPEED     seconds between cursor updates (default 0.1)
     CHAT_SPEED       seconds between chat messages  (default 5)

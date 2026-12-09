@@ -7,40 +7,40 @@ import { Cards, Card } from 'nextra/components'
 WebSocket channels, presence tracking, and broadcast — packaged as a single Docker container, managed through a CLI, and consumed via idiomatic SDKs.
 
 <Cards className="mt-8">
-  <Card title="⚡ Getting Started" href="/getting-started">
+  <Card title="Getting Started" href="/getting-started">
     Install the CLI and run your first server in under a minute.
   </Card>
-  <Card title="🖥 Server" href="/server">
+  <Card title="Server" href="/server">
     Configuration, deployment, and the built-in Studio dashboard.
   </Card>
-  <Card title="🛠 CLI" href="/cli">
+  <Card title="CLI" href="/cli">
     Manage channels, keys, logs, and upgrades from the terminal.
   </Card>
-  <Card title="📦 SDKs" href="/sdks">
+  <Card title="SDKs" href="/sdks">
     Connect from JavaScript, React Native, Go, or Python.
   </Card>
-  <Card title="🔌 API Reference" href="/reference">
+  <Card title="API Reference" href="/reference">
     Channels, presence, authentication, binary frames, and rate limiting.
   </Card>
-  <Card title="🎛 Examples" href="/examples">
+  <Card title="Examples" href="/examples">
     A runnable multiplayer room: cursors, presence, chat, and a Python agent.
   </Card>
 </Cards>
 
 ## Why Konet?
 
-| Feature | Konet |
-|---------|-------|
-| Self-hosted | ✅ Docker-native |
-| Channels | ✅ Pub/sub rooms |
-| Presence | ✅ Online tracking |
-| Broadcast | ✅ Ephemeral + optional history replay |
-| Binary frames | ✅ Media-rate, with floor control |
-| JWT Auth | ✅ Built-in, per-channel scoping |
-| Rate Limiting | ✅ Per-socket + per-IP |
-| Webhooks | ✅ Lifecycle events, HMAC-signed |
-| Metrics | ✅ Prometheus `/metrics` |
-| Admin Dashboard | ✅ LiveView Studio |
+| Feature | What you get |
+|---------|--------------|
+| Self-hosted | One Docker image, no database, no sidecar |
+| Channels | Pub/sub rooms, joined on demand |
+| Presence | Who is online in each room |
+| Broadcast | Ephemeral events, with optional history replay for late joiners |
+| Binary frames | Media-rate transport, with floor control for push-to-talk |
+| JWT auth | HS256 tokens, with per-channel scoping |
+| Rate limiting | Per socket and per IP |
+| Webhooks | Room, member and floor events, HMAC-signed and retried |
+| Metrics | Prometheus `/metrics` and a JSON endpoint |
+| Admin dashboard | The Studio, a LiveView UI served by the server |
 
 ## Quick Start
 

@@ -61,7 +61,55 @@ const binaryErrorInterval = time.Second
 // ErrSocketClosed reports a request whose socket went away before the server
 // replied. Distinct from a refusal: nothing is known about whether the server
 // saw it.
-var ErrSocketClosed = errors.New("konet: socket fermée avant la réponse")
+var ErrSocketClosed = errors.New("konet: socket closed before the reply")
+
+// RequestError is the error a refused request — AcquireFloor, ReleaseFloor —
+// returns. Match it with errors.As to read the server's reason and, for
+// "floor_held", who holds the floor:
+//
+//	var refused *konet.RequestError
+//	if errors.As(err, &refused) && refused.Reason == "floor_held" {
+//		log.Printf("%s is talking", refused.Holder)
+//	}
+type RequestError struct {
+	// Event is the request that was refused, e.g. "konet:floor_acquire".
+	Event string
+	// Reason is the server's reason: "floor_held", "not_holder",
+	// "floor_disabled"…
+	Reason string
+	// Holder is who holds the floor, when Reason is "floor_held".
+	Holder string
+}
+
+func (e *RequestError) Error() string {
+	if e.Holder != "" {
+		return fmt.Sprintf("konet: %s refused: %s (held by %s)", e.Event, e.Reason, e.Holder)
+	}
+	return fmt.Sprintf("konet: %s refused: %s", e.Event, e.Reason)
+}
+
+// SendError is the payload of a channel's "send_error" event: the server
+// refused a Send, for Reason — "rate_limited". Register for it with
+// On("send_error", …). A Send the server accepts gets no reply at all, so this
+// is the only way to learn that one was dropped.
+type SendError struct {
+	Topic string
+	// Event is the application event name passed to Send.
+	Event   string
+	Payload interface{}
+	Reason  string
+}
+
+// sendReplyGrace is how long a Send waits for a refusal. Konet answers a
+// broadcast only when it refuses it, so a send silent for this long is assumed
+// to have gone through and stops being tracked.
+const sendReplyGrace = 10 * time.Second
+
+type pendingSend struct {
+	event   string
+	payload interface{}
+	timer   *time.Timer
+}
 
 type phxFrame struct {
 	JoinRef *string
@@ -128,6 +176,8 @@ type Channel struct {
 	confirmedMode BinaryMode
 	// binaryErrorAt is when each refusal reason was last reported.
 	binaryErrorAt map[string]time.Time
+	// pendingSends are the Sends still within sendReplyGrace, by ref.
+	pendingSends map[string]pendingSend
 
 	sendFn       func(phxFrame) error
 	sendBinaryFn func(joinRef, ref, topic, event string, data []byte) error
@@ -152,6 +202,7 @@ func newChannel(
 		handlers:       make(map[string][]eventSub),
 		binaryHandlers: make(map[string][]binarySub),
 		binaryErrorAt:  make(map[string]time.Time),
+		pendingSends:   make(map[string]pendingSend),
 		replies:        make(map[string]chan interface{}),
 		sendFn:         sendFn,
 		sendBinaryFn:   sendBinaryFn,
@@ -313,7 +364,9 @@ func (c *Channel) On(event string, handler EventHandler) func() {
 	}
 }
 
-// Send broadcasts an event to all channel subscribers via the server.
+// Send broadcasts an event to all channel subscribers via the server, the
+// sender included. The server does not acknowledge it; a refusal
+// ("rate_limited") is reported as a "send_error" event carrying a SendError.
 func (c *Channel) Send(event string, payload interface{}) error {
 	c.mu.RLock()
 	state := c.state
@@ -325,13 +378,62 @@ func (c *Channel) Send(event string, payload interface{}) error {
 	}
 
 	ref := c.nextRef()
-	return c.sendFn(phxFrame{
+	c.trackSend(ref, event, payload)
+	err := c.sendFn(phxFrame{
 		JoinRef: jr,
 		Ref:     &ref,
 		Topic:   c.topic,
 		Event:   "broadcast",
 		Payload: map[string]interface{}{"event": event, "payload": payload},
 	})
+	if err != nil {
+		c.untrackSend(ref)
+	}
+	return err
+}
+
+func (c *Channel) trackSend(ref, event string, payload interface{}) {
+	timer := time.AfterFunc(sendReplyGrace, func() { c.untrackSend(ref) })
+	c.mu.Lock()
+	c.pendingSends[ref] = pendingSend{event: event, payload: payload, timer: timer}
+	c.mu.Unlock()
+}
+
+func (c *Channel) untrackSend(ref string) (pendingSend, bool) {
+	c.mu.Lock()
+	pending, ok := c.pendingSends[ref]
+	delete(c.pendingSends, ref)
+	c.mu.Unlock()
+	if ok {
+		pending.timer.Stop()
+	}
+	return pending, ok
+}
+
+// sendRefused reports a refused Send as a "send_error" event.
+func (c *Channel) sendRefused(pending pendingSend, payload interface{}) {
+	var reply struct {
+		Status   string `json:"status"`
+		Response struct {
+			Reason string `json:"reason"`
+		} `json:"response"`
+	}
+	if err := MarshalPayload(payload, &reply); err != nil || reply.Status == "ok" {
+		return
+	}
+	reason := reply.Response.Reason
+	if reason == "" {
+		reason = "unknown"
+	}
+
+	c.mu.RLock()
+	subs := append([]eventSub{}, c.handlers["send_error"]...)
+	c.mu.RUnlock()
+
+	event := SendError{Topic: c.topic, Event: pending.event, Payload: pending.payload, Reason: reason}
+	for _, sub := range subs {
+		go sub.fn(event)
+	}
 }
 
 // SendBinary sends a binary frame — audio, or anything else at a media rate.
@@ -478,10 +580,10 @@ func (c *Channel) request(ctx context.Context, event string) (interface{}, error
 				Holder string `json:"holder"`
 			}
 			_ = MarshalPayload(reply.Response, &refusal)
-			if refusal.Holder != "" {
-				return nil, fmt.Errorf("konet: %s (détenue par %s)", refusal.Reason, refusal.Holder)
+			if refusal.Reason == "" {
+				refusal.Reason = "refused"
 			}
-			return nil, fmt.Errorf("konet: %s refusé (%s)", event, refusal.Reason)
+			return nil, &RequestError{Event: event, Reason: refusal.Reason, Holder: refusal.Holder}
 		}
 		return reply.Response, nil
 
@@ -507,7 +609,14 @@ func (c *Channel) socketClosed() {
 	c.confirmedMode = ""
 	replies := c.replies
 	c.replies = make(map[string]chan interface{})
+	// A refusal can no longer arrive for a send on the dead socket.
+	sends := c.pendingSends
+	c.pendingSends = make(map[string]pendingSend)
 	c.mu.Unlock()
+
+	for _, pending := range sends {
+		pending.timer.Stop()
+	}
 
 	for _, ch := range replies {
 		close(ch)
@@ -580,6 +689,8 @@ func (c *Channel) receive(frame phxFrame) {
 			ch <- frame.Payload
 		} else if strings.HasPrefix(ref, binaryRefPrefix) {
 			c.binaryRefused(frame.Payload)
+		} else if pending, ok := c.untrackSend(ref); ok {
+			c.sendRefused(pending, frame.Payload)
 		}
 
 	default:

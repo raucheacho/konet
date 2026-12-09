@@ -170,6 +170,18 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
+      # The site carries no emoji, by choice: pictographs, dingbats (check
+      # marks, warning signs) and the variation selector that turns a symbol
+      # into an emoji. Plain arrows and box-drawing characters stay allowed.
+      - name: No emoji in the site
+        run: |
+          if perl -CSD -ne 'if (/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}]/) { print "$ARGV:$.: $_"; $found = 1 } close ARGV if eof; END { exit($found ? 1 : 0) }' $(find pages -name '*.mdx' -o -name '*.json') theme.config.tsx; then
+            echo "no emoji found"
+          else
+            echo "::error::The docs site must not contain emoji. Remove the characters listed above."
+            exit 1
+          fi
+
       # A static export, so a bad MDX link or a component used without an
       # import fails the build instead of shipping a broken page.
       - run: bun run build

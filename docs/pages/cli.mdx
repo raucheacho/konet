@@ -51,25 +51,36 @@ go build -o konet .
 
 ### `konet init`
 
-Creates `konet.config.toml` in the current directory with a default config and a
-generated `secret_key_base`. Edit it to set a strong `jwt_secret`, then run
-`konet keys generate`.
+Creates `konet.config.toml` in the current directory with a default config, a
+random `jwt_secret` and a random `secret_key_base`. Does nothing if the file
+already exists. Next, run `konet keys generate`. The file holds your signing
+secret: keep it out of version control.
 
 ```bash
 konet init
 ```
 
+See [Configuration](/server/configuration#konetconfigtoml-cli-local-dev) for
+every section of the file.
+
 ### `konet start`
 
-Pulls the server image (if missing) and starts the container.
+Pulls the server image if it is not cached, starts a container named
+`konet-server` with the settings from `konet.config.toml`, then waits up to 60 s
+for `/api/health` to answer. Does nothing if it is already running.
 
 ```bash
 konet start
+konet start --image konet:dev     # run a locally built image instead
 ```
+
+`--image` overrides `[server].image` for this start. The container listens on
+`0.0.0.0` at the configured port and restarts with Docker unless you stop it.
 
 ### `konet stop`
 
-Stops and removes the running container.
+Stops and removes the running container. Presence, history and floors are lost,
+since the server keeps them in memory.
 
 ```bash
 konet stop
@@ -77,7 +88,8 @@ konet stop
 
 ### `konet status`
 
-Shows container state, port mapping, and uptime.
+Shows whether the container is running, then the server's status, version,
+connection count, uptime, message rate and active channel count.
 
 ```bash
 konet status
@@ -108,10 +120,20 @@ Lists active channel topics and subscriber counts.
 konet channels list
 ```
 
+### `konet presence <channel>`
+
+Lists who is present in a room, with the time each one joined. Takes the room
+without the `room:` prefix.
+
+```bash
+konet presence lobby
+```
+
 ### `konet publish <channel> <payload>`
 
-Broadcasts a JSON message to a channel from the CLI. `<payload>` must be valid
-JSON; the event name defaults to `message` and can be set with `-e/--event`.
+Broadcasts a message to a room from the CLI, through `POST /api/broadcast`.
+Takes the room without the `room:` prefix. `<payload>` must be a JSON object;
+the event name defaults to `message` and can be set with `-e/--event`.
 
 ```bash
 konet publish lobby '{"text":"Server rebooted"}'
@@ -120,8 +142,11 @@ konet publish lobby '{"text":"hi"}' --event notification
 
 ### `konet keys generate`
 
-Generates `anon_key` and `service_key` from your `jwt_secret` and writes them
-back to `konet.config.toml`.
+Signs an `anon_key` and a `service_key` with your `jwt_secret`, writes them back
+to `konet.config.toml` and prints them. It works offline: run it against a
+config holding your production `jwt_secret` to mint production keys. Running it
+again mints new keys; the old ones stay valid as long as the secret does not
+change.
 
 ```bash
 konet keys generate
@@ -153,8 +178,10 @@ docker pull ghcr.io/raucheacho/konet:latest
 konet start
 ```
 
-Commands that talk to a running server (`init`, `keys`, `channels`, `publish`,
-`logs`, `status`, `studio`) read `konet.config.toml` from the current directory.
+Every command except `upgrade`, `stop` and `logs` reads `konet.config.toml`
+from the current directory, so run them from your project folder. `channels`,
+`presence`, `publish` and `status` call the server's HTTP API with the
+`service_key` from that file.
 
 ## Global Flags
 
