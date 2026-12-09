@@ -120,6 +120,50 @@ defmodule Konet.FloorTest do
     assert Floor.holder(topic) == nil
   end
 
+  test "a release tied to a process frees only that process's hold" do
+    topic = "room:floor-pid"
+    holder = spawn(fn -> Process.sleep(:infinity) end)
+    other = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Enum.each([holder, other], &Process.exit(&1, :kill)) end)
+
+    assert {:ok, "alice", _} = Floor.acquire(topic, "alice", holder)
+
+    # Alice's other connection going away.
+    assert {:error, :not_holder} = Floor.release(topic, "alice", other)
+    assert Floor.holder(topic) == "alice"
+
+    assert :ok = Floor.release(topic, "alice", holder)
+    assert Floor.holder(topic) == nil
+  end
+
+  test "a press from the holder's other connection moves the hold to it" do
+    topic = "room:floor-takeover"
+    old = spawn(fn -> Process.sleep(:infinity) end)
+    new = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(new, :kill) end)
+
+    assert {:ok, "alice", since} = Floor.acquire(topic, "alice", old)
+    Process.sleep(5)
+    assert {:ok, "alice", ^since} = Floor.acquire(topic, "alice", new)
+
+    # The stale socket finally times out: the hold is no longer its own.
+    ref = Process.monitor(old)
+    Process.exit(old, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^old, _}, 1000
+    :sys.get_state(Floor)
+    :sys.get_state(Floor)
+    assert Floor.holder(topic) == "alice"
+    assert {:error, :not_holder} = Floor.release(topic, "alice", old)
+
+    # The new one is monitored instead.
+    ref = Process.monitor(new)
+    Process.exit(new, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^new, _}, 1000
+    :sys.get_state(Floor)
+    :sys.get_state(Floor)
+    assert Floor.holder(topic) == nil
+  end
+
   # Before, only an explicit release and the channel's terminate/2 announced a
   # free floor: a swept or vanished holder kept showing as talking to every
   # listener until someone else pressed.

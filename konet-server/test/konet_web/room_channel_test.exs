@@ -171,6 +171,54 @@ defmodule KonetWeb.RoomChannelTest do
     end
   end
 
+  describe "floor control across one user's connections" do
+    defp leave_and_wait(socket) do
+      channel = socket.channel_pid
+      Process.unlink(channel)
+      mref = Process.monitor(channel)
+      leave(socket)
+      assert_receive {:DOWN, ^mref, :process, ^channel, _}, 1000
+      :sys.get_state(Konet.Floor)
+      :sys.get_state(Konet.Floor)
+    end
+
+    test "closing another tab does not cut off the one talking" do
+      talking = connect_with(%{"sub" => "alice"})
+      {:ok, _, talking} = subscribe_and_join(talking, "room:floor-tabs")
+      idle = connect_with(%{"sub" => "alice"})
+      {:ok, _, idle} = subscribe_and_join(idle, "room:floor-tabs")
+
+      ref = push(talking, "konet:floor_acquire", %{})
+      assert_reply ref, :ok, %{holder: "alice"}
+
+      leave_and_wait(idle)
+      assert Konet.Floor.holder("room:floor-tabs") == "alice"
+
+      ref = push(talking, "konet:floor_release", %{})
+      assert_reply ref, :ok, _
+    end
+
+    test "a stale socket timing out after a reconnect keeps the new hold" do
+      stale = connect_with(%{"sub" => "alice"})
+      {:ok, _, stale} = subscribe_and_join(stale, "room:floor-reconnect")
+      ref = push(stale, "konet:floor_acquire", %{})
+      assert_reply ref, :ok, %{holder: "alice"}
+
+      # The phone reconnected and pressed again before the old socket died.
+      fresh = connect_with(%{"sub" => "alice"})
+      {:ok, _, fresh} = subscribe_and_join(fresh, "room:floor-reconnect")
+      ref = push(fresh, "konet:floor_acquire", %{})
+      assert_reply ref, :ok, %{holder: "alice"}
+
+      leave_and_wait(stale)
+      assert Konet.Floor.holder("room:floor-reconnect") == "alice"
+
+      ref = push(fresh, "konet:floor_release", %{})
+      assert_reply ref, :ok, _
+      assert Konet.Floor.holder("room:floor-reconnect") == nil
+    end
+  end
+
   describe "binary frames" do
     test "the floor holder's frames reach the other subscribers" do
       alice = connect_with(%{"sub" => "alice"})

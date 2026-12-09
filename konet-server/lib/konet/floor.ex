@@ -100,20 +100,57 @@ defmodule Konet.Floor do
       {:ok, user_id, now_wall}
     else
       case :ets.lookup(@table, topic) do
-        [{^topic, ^user_id, _pid, _since, since_wall}] -> {:ok, user_id, since_wall}
-        [{^topic, other, _pid, _since, _since_wall}] -> {:error, {:held, other}}
-        [] -> do_acquire(topic, user_id, pid, attempts_left - 1)
+        [{^topic, ^user_id, ^pid, _since, since_wall}] ->
+          {:ok, user_id, since_wall}
+
+        [{^topic, ^user_id, old_pid, since, since_wall}] ->
+          take_over(topic, user_id, pid, old_pid, since, since_wall, attempts_left)
+
+        [{^topic, other, _pid, _since, _since_wall}] ->
+          {:error, {:held, other}}
+
+        [] ->
+          do_acquire(topic, user_id, pid, attempts_left - 1)
       end
+    end
+  end
+
+  # The holder pressed again from another connection: a phone that reconnected
+  # while its old socket has not timed out yet, or a second tab. The hold moves
+  # to the new connection and keeps its `since`, since it is the same hold.
+  # Left on the old one, it would end when that connection does, under the
+  # user's feet.
+  #
+  # A compare-and-swap on the whole row, so a release or a :DOWN that lands in
+  # between is not undone.
+  defp take_over(topic, user_id, pid, old_pid, since, since_wall, attempts_left) do
+    match = {topic, user_id, old_pid, since, since_wall}
+    replacement = {{topic, user_id, {:const, pid}, since, since_wall}}
+
+    case :ets.select_replace(@table, [{match, [], [replacement]}]) do
+      1 ->
+        GenServer.cast(__MODULE__, {:monitor, topic, pid})
+        {:ok, user_id, since_wall}
+
+      0 ->
+        do_acquire(topic, user_id, pid, attempts_left - 1)
     end
   end
 
   @doc """
   Releases the floor, but only if `user_id` is the holder — a late release
   from a previous holder must not cut off whoever is talking now.
+
+  With a `pid`, only if that process holds it too. A channel that goes away
+  passes its own: the same user may be holding the floor from another
+  connection, and closing one tab or one stale socket must not cut that off.
+  An explicit release passes none, so a user can stop from any of their
+  connections.
   """
-  def release(topic, user_id) do
+  def release(topic, user_id, pid \\ :any) do
     case :ets.lookup(@table, topic) do
-      [{^topic, ^user_id, _pid, _since, since_wall}] ->
+      [{^topic, ^user_id, holder_pid, _since, since_wall}]
+      when pid == :any or holder_pid == pid ->
         :ets.delete(@table, topic)
         # Drop the monitor too: a channel that acquires and releases repeatedly
         # would otherwise accumulate one monitor per press on its own pid.

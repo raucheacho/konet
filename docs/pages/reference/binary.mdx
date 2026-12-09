@@ -86,7 +86,10 @@ to one winner. The floor lives in a single ETS table and is claimed with a
 compare-and-swap, so there is no window where both believe they hold it.
 
 **A repeated acquire by the holder succeeds.** A client that presses twice, or
-retries after a slow reply, is not punished for it.
+retries after a slow reply, is not punished for it. When the press comes from
+another connection of the same user, the hold moves to that connection and
+keeps its `since`: a phone that reconnected mid-sentence and pressed again keeps
+the floor when its old socket finally times out.
 
 **Only the holder can release.** A late release from a previous holder cannot
 cut off whoever is talking now.
@@ -94,7 +97,9 @@ cut off whoever is talking now.
 **The floor is always freed.** Three separate paths cover it: an explicit
 release, the holder's channel process dying — a rider entering a tunnel
 mid-sentence — and a sweep for holders that exceed `KONET_FLOOR_MAX_HOLD_MS`
-(default 30 000). A client that vanishes cannot mute a channel. Every one of
+(default 30 000). A client that vanishes cannot mute a channel. Only the
+connection holding the floor frees it by going away: closing another tab of the
+same user does not. Every one of
 these paths announces `konet:floor` with `holder: null`, the holder included —
 which is how a holder whose floor expired finds out.
 

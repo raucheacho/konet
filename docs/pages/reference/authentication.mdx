@@ -41,7 +41,8 @@ The server only requires a valid signature — every claim below is optional.
 | `exp` | Expiration, in Unix seconds — enforced when present. The keys `konet keys generate` mints have none and never expire |
 
 Two connections with the same `sub` are the same user: they share one presence
-entry, and either can release a floor the other took.
+entry, and either can release a floor the other took. Closing one of them
+frees the floor only if that one holds it.
 
 ## Example Token (Node.js)
 
