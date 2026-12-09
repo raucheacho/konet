@@ -33,8 +33,7 @@ export React Native, variables du CLI, IP derrière un proxy, Studio, `POST
    branches et tags distants sont réécrits, mais GitHub garde les anciens
    commits joignables (anciens SHA, `refs/pull/*` des PR 6 et 7) tant que son
    support ne les a pas purgés. La demande a-t-elle été faite ?
-3. **Qui a accès** aux jetons de publication (`NPM_TOKEN`,
-   `HOMEBREW_TAP_TOKEN`, `SCOOP_BUCKET_TOKEN`), au projet PyPI, au paquet GHCR,
+3. **Qui a accès** aux jetons de publication (`HOMEBREW_TAP_TOKEN`, `SCOOP_BUCKET_TOKEN`), aux projets PyPI et npm (publication de confiance), au paquet GHCR,
    et avec quelle authentification.
 4. **Signature des releases** : provenance seulement ; ni `install.sh` ni
    `konet upgrade` ne la vérifient, rien n'est signé avec cosign. Suffisant ?
