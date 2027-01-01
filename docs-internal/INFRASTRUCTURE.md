@@ -76,6 +76,11 @@ utilisateur `nobody`, `/data` créé et donné à `nobody` (un volume nommé neu
 hérite d'un dossier inscriptible), `PHX_SERVER=true` (une release ne démarre pas
 l'endpoint sans), healthcheck `curl -f /api/health` toutes les 30 s.
 
+`rel/env.sh.eex`, lu à chaque démarrage de la release, monte la limite de fichiers
+ouverts à 65 536 : Docker démarre souvent un conteneur à 1 024, et une connexion est
+un fichier. Ne pas demander le maximum permis : il peut valoir un milliard, et la
+BEAM dimensionne sa table de ports dessus.
+
 `konet-server/Dockerfile.dev` existe pour une boucle de dev en conteneur ; rien
 ne le référence.
 

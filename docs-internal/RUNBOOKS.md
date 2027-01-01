@@ -141,6 +141,13 @@ salle trop peuplée : un message y coûte autant de livraisons que de membres.
 ne suit plus ; `konet_message_duration_seconds` qui monte seul, ce sont les salles ;
 `konet_refusals_total` qui grimpe, un client insiste (le motif dit pourquoi).
 
+### Tout le monde est coupé d'un coup, `:emfile` dans les logs
+
+Plus de fichiers disponibles, donc de connexions : les processus qui acceptent
+tombent et emportent celles qui étaient ouvertes. Jusqu'à la 0.7.1, l'image gardait
+la limite de Docker, souvent 1 024, d'où une panne vers 1 000 clients : passer à une
+version plus récente, ou donner `--ulimit nofile=65536:65536` au conteneur.
+
 ### Des messages refusés par `message_too_large`
 
 Un message dépasse `KONET_MAX_MESSAGE_BYTES` (256 Ko depuis la 0.8.0 ; avant, 8 Mo).
