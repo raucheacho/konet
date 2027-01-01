@@ -14,6 +14,27 @@ defmodule KonetWeb.AdminControllerTest do
     |> put_req_header("content-type", "application/json")
   end
 
+  test "GET /metrics exposes refusals and a cumulative duration histogram" do
+    Konet.Metrics.refused(:join, "topic_full")
+
+    for ms <- [0, 3, 5_000] do
+      duration = System.convert_time_unit(ms, :millisecond, :native)
+      Konet.Metrics.message_handled([], %{duration: duration}, %{params: %{}}, nil)
+    end
+
+    body = service_conn() |> get("/metrics") |> response(200)
+    assert body =~ ~r/konet_refusals_total{on="join",reason="topic_full"} [1-9]/
+
+    count = fn le ->
+      [_, n] = Regex.run(~r/_bucket{kind="message",le="#{Regex.escape(le)}"} (\d+)/, body)
+      String.to_integer(n)
+    end
+
+    assert count.("0.0025") < count.("0.005")
+    assert count.("1.0") < count.("+Inf")
+    assert body =~ ~s(konet_message_duration_seconds_count{kind="message"} #{count.("+Inf")})
+  end
+
   describe "POST /api/broadcast" do
     test "a complete request is broadcast to the room" do
       KonetWeb.Endpoint.subscribe("room:http-test")
@@ -40,6 +61,32 @@ defmodule KonetWeb.AdminControllerTest do
 
       conn = post(service_conn(), "/api/broadcast", %{"channel" => "c", "event" => "e"})
       assert %{"error" => "payload is required"} = json_response(conn, 400)
+
+      conn =
+        post(service_conn(), "/api/broadcast", %{"channel" => "c", "event" => "e", "payload" => 5})
+
+      assert %{"error" => "payload must be a JSON object"} = json_response(conn, 400)
+    end
+
+    test "a name reserved by Konet is a 400" do
+      params = %{"channel" => "c", "event" => "konet:floor", "payload" => %{}}
+      conn = post(service_conn(), "/api/broadcast", params)
+      assert %{"error" => "event is a name reserved" <> _} = json_response(conn, 400)
+    end
+
+    test "a payload over the limit is a 413 that names it" do
+      Application.put_env(:konet, :max_message_bytes, 50)
+      on_exit(fn -> Application.delete_env(:konet, :max_message_bytes) end)
+      payload = %{"x" => String.duplicate("x", 50)}
+
+      conn =
+        post(service_conn(), "/api/broadcast", %{
+          "channel" => "c",
+          "event" => "e",
+          "payload" => payload
+        })
+
+      assert %{"error" => "payload is over the 50 bytes" <> _} = json_response(conn, 413)
     end
 
     test "the key is checked before the parameters" do

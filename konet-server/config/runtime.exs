@@ -64,6 +64,18 @@ parse_int = fn var, default ->
   end
 end
 
+max_message_bytes = parse_int.("KONET_MAX_MESSAGE_BYTES", 262_144)
+
+if max_message_bytes < 1 do
+  raise "environment variable KONET_MAX_MESSAGE_BYTES must be at least 1"
+end
+
+# Where the connection is closed instead of the message refused. Never under
+# 64 KB, or a low limit would cut the Studio's own socket.
+websocket_options =
+  for option <- [:max_frame_size, :max_fragmented_message_size],
+      do: {option, max(max_message_bytes * 4, 65_536)}
+
 # Everything below is read the same way in dev and prod. It used to be written
 # out twice, once per block, and a variable added to one block only had no
 # effect in the other (KONET_PORT and KONET_HOST were read in prod only for a
@@ -77,6 +89,9 @@ if config_env() in [:dev, :prod] do
     # are 50 per second on their own. Sharing the message budget would have a
     # talker starve their own non-media events.
     rate_limit_binary: parse_int.("KONET_RATE_LIMIT_BINARY", 120),
+    # One message, JSON or binary. Without a ceiling, a room's history could hold
+    # KONET_HISTORY_LIMIT times whatever a client chose to send.
+    max_message_bytes: max_message_bytes,
     # Studio login attempts per IP per minute.
     rate_limit_login: parse_int.("KONET_LOGIN_RATE_LIMIT", 10),
     floor_max_hold_ms: parse_int.("KONET_FLOOR_MAX_HOLD_MS", 30_000),
@@ -124,7 +139,7 @@ if config_env() == :prod do
 
   config :konet, KonetWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
-    http: [ip: {0, 0, 0, 0}, port: port],
+    http: [ip: {0, 0, 0, 0}, port: port, websocket_options: websocket_options],
     secret_key_base: secret_key_base,
     check_origin: allowed_origins
 
@@ -145,7 +160,11 @@ if config_env() == :dev do
   # dev.exs. That kind of drift between the two blocks is invisible until it
   # wastes an afternoon.
   config :konet, KonetWeb.Endpoint,
-    http: [ip: {0, 0, 0, 0}, port: parse_int.("KONET_PORT", 4000)],
+    http: [
+      ip: {0, 0, 0, 0},
+      port: parse_int.("KONET_PORT", 4000),
+      websocket_options: websocket_options
+    ],
     url: [host: System.get_env("KONET_HOST", "localhost")],
     secret_key_base:
       System.get_env(

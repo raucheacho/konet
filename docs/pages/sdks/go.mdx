@@ -1,3 +1,7 @@
+---
+description: "Konet Go SDK: a lightweight WebSocket client to join channels and exchange realtime events from Go services and CLIs."
+---
+
 # Go SDK
 
 Lightweight WebSocket client for Go services and CLIs.
@@ -95,6 +99,45 @@ channel.On("send_error", func(p interface{}) {
 `On` handlers each run on their own goroutine, so two events can be handled out
 of order. Binary handlers are the exception, see below.
 
+## Recovery After a Cut
+
+When the server keeps [history](/reference/channels#history-replay), a client that
+reconnects receives what it missed, through the same event as a late joiner:
+
+```go
+channel.On("konet:history", func(p interface{}) {
+    var replay struct {
+        Messages []struct {
+            Event   string          `json:"event"`
+            Payload json.RawMessage `json:"payload"`
+        } `json:"messages"`
+        Recovered bool `json:"recovered"`
+    }
+    if err := konet.MarshalPayload(p, &replay); err != nil {
+        return
+    }
+    // Recovered: exactly what was missed. Otherwise: all the server still has.
+})
+```
+
+See [Recovering From a Lost Connection](/reference/channels#recovering-from-a-lost-connection).
+
+## Listen-Only Channels
+
+A token may allow a client to listen to a room without sending in it — see
+[Listen-Only Tokens](/reference/authentication#listen-only-tokens).
+`CanPublish` says so once joined:
+
+```go
+if allowed, known := channel.CanPublish(); known && !allowed {
+    log.Print("listening only")
+}
+```
+
+`known` is false before the join, while disconnected, and with a server older than
+0.8.0, which lets every member send. Sending anyway is refused with
+`publish_denied`.
+
 ## Binary Frames & Floor Control
 
 For anything at a media rate. Take the floor before sending — a binary frame
@@ -137,12 +180,12 @@ is no longer yours — after the server swept a hold longer than
 `KONET_FLOOR_MAX_HOLD_MS`, for instance. A request whose socket closes before the
 reply fails with `konet.ErrSocketClosed`.
 
-A refused frame — no floor, or over the rate limit — is reported on the channel
+A refused frame — no floor, no right to send, or over the rate limit — is reported on the channel
 as a `konet.BinaryError`, at most once per reason per second:
 
 ```go
 channel.On("binary_error", func(p interface{}) {
-    err := p.(konet.BinaryError) // err.Reason: "floor_required" or "rate_limited"
+    err := p.(konet.BinaryError) // err.Reason: "floor_required", "publish_denied", "message_too_large" or "rate_limited"
     _ = err
 })
 ```

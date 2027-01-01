@@ -68,6 +68,13 @@ step, capped at 30 s), so clients dropped together do not come back in lockstep.
 
 Decode a payload into a struct with `konet.MarshalPayload(payload, &target)`.
 
+## Listen-only channels
+
+`allowed, known := channel.CanPublish()` tells whether the client's token may send
+in the room. `known` is false until joined, and with a server older than 0.8.0.
+Sending anyway is refused with `publish_denied`. Details:
+[listen-only tokens](https://konet.raucheacho.com/reference/authentication#listen-only-tokens).
+
 ## Binary frames
 
 For audio or anything else at a media rate. Each topic runs one of two modes,
@@ -88,7 +95,7 @@ _ = call.Subscribe(ctx)
 call.OnBinaryFrom("a", func(data []byte, sender string) {})
 _ = call.SendBinary("a", frame)
 
-// A refused frame (no floor, rate limited), at most once per reason per second.
+// A refused frame (no floor, no right to send, rate limited), at most once per reason per second.
 call.On("binary_error", func(p interface{}) {
     e := p.(konet.BinaryError) // e.Topic, e.Reason
     _ = e

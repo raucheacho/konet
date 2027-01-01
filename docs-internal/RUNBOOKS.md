@@ -62,6 +62,10 @@ arrive en événement `send_error` dans les quatre SDK : l'écouter pour le voir
 Réduire le débit (regrouper les positions, par exemple) ou monter
 `KONET_RATE_LIMIT`.
 
+Si le motif est `publish_denied`, le jeton porte un claim `publish` qui ne couvre
+pas ce topic, ou qui n'est pas une liste (`null`, une chaîne). Corriger le jeton
+dans le backend, puis reconnecter le client : le droit est fixé au join.
+
 ## Binaire et floor
 
 ### Personne ne s'entend, les trames sont refusées
@@ -130,7 +134,24 @@ L'image a été construite sans `mix assets.deploy`, ou dans un autre ordre que
 
 Le premier suspect est le log de chaque broadcast, qui passe par un seul
 GenServer. Mettre `KONET_LOG_BROADCASTS=false`. Ensuite, un topic multiplex
-trop peuplé (*n × (n − 1)* flux) : baisser `KONET_MULTIPLEX_MAX_MEMBERS`.
+trop peuplé (*n × (n − 1)* flux) : baisser `KONET_MULTIPLEX_MAX_MEMBERS`. Puis une
+salle trop peuplée : un message y coûte autant de livraisons que de membres.
+
+`/metrics` départage : `konet_run_queue` durablement au-dessus de 0, le processeur
+ne suit plus ; `konet_message_duration_seconds` qui monte seul, ce sont les salles ;
+`konet_refusals_total` qui grimpe, un client insiste (le motif dit pourquoi).
+
+### Tout le monde est coupé d'un coup, `:emfile` dans les logs
+
+Plus de fichiers disponibles, donc de connexions : les processus qui acceptent
+tombent et emportent celles qui étaient ouvertes. Jusqu'à la 0.7.1, l'image gardait
+la limite de Docker, souvent 1 024, d'où une panne vers 1 000 clients : passer à une
+version plus récente, ou donner `--ulimit nofile=65536:65536` au conteneur.
+
+### Des messages refusés par `message_too_large`
+
+Un message dépasse `KONET_MAX_MESSAGE_BYTES` (256 Ko depuis la 0.8.0 ; avant, 8 Mo).
+Mieux vaut déposer le fichier ailleurs et diffuser son URL ; sinon, monter la limite.
 
 ### Des webhooks manquent
 

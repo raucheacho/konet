@@ -78,8 +78,8 @@ Le SDK React Native résout le cœur depuis `../js` (alias `tsconfig` et
 Mode d'emploi côté utilisateur : [`examples/live-room/README.md`](../examples/live-room/README.md).
 L'appli web consomme le SDK JS **local** (`file:../../../sdk/js`) : une
 modification du SDK s'y voit après `npm run build` dans `sdk/js`. L'agent
-Python sert aussi de test de charge (`AGENT_COUNT`, débit affiché toutes les
-deux secondes).
+Python peut se multiplier (`AGENT_COUNT`, débit affiché toutes les deux secondes) ;
+pour mesurer, utiliser [`loadtest/`](../loadtest/README.md).
 
 ### Le site public
 
@@ -150,7 +150,7 @@ Python et Go. Le détail des six workflows : [INFRASTRUCTURE.md](INFRASTRUCTURE.
    réécrivent depuis le tag.
 
 Un SDK React Native qui exige une nouvelle version du cœur se règle dans sa
-`peerDependencies` (`>=0.6.0` aujourd'hui), dans le même lot.
+`peerDependencies` (`>=0.8.0` aujourd'hui), dans le même lot.
 
 ## 5. Mettre la doc en ligne
 

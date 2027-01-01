@@ -1,7 +1,7 @@
 {
   "name": "@raucheacho/konet-js",
   "version": "0.1.0",
-  "description": "JavaScript SDK for Konet realtime infrastructure",
+  "description": "TypeScript SDK for Konet realtime infrastructure, for browsers and Node.js",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/raucheacho/konet.git",
@@ -18,7 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest"
   },
-  "keywords": ["websocket", "realtime", "konet", "channels"],
+  "keywords": ["typescript", "websocket", "realtime", "konet", "channels"],
   "license": "MIT",
   "devDependencies": {
     "tsup": "^8.0.0",

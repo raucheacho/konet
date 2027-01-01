@@ -14,6 +14,7 @@ tient en place.
 | SDK Go | `cd sdk/go && go test -race ./...` | un serveur `httptest` qui joue le serveur |
 | SDK Python | `cd sdk/python && pytest -q` | un faux socket |
 | Conformance | `./conformance/run.sh` | un vrai serveur, les trois SDK |
+| Charge | `cd loadtest && go run . -scenario map` | un serveur à part, à la main : [`loadtest/README.md`](../loadtest/README.md) |
 | Site | `cd docs && bun run build` | la construction de chaque page MDX |
 
 La CI lance tout : [INFRASTRUCTURE.md](INFRASTRUCTURE.md#6-la-ci).
@@ -26,16 +27,19 @@ globale. `config/test.exs` fixe un secret JWT de test.
 
 | Fichier | Couvre |
 |---|---|
-| `konet_web/room_channel_test.exs` | join (autorisation, modes, plafond), broadcast, floor, binaire, refus, clause finale, `terminate` |
+| `konet_web/room_channel_test.exs` | join (autorisation, modes, plafond), droit de diffuser (claim `publish`), broadcast, floor, binaire, refus, clause finale, `terminate` |
+| `konet_web/serializer_test.exs` | position dans la trame, trames trop grosses |
 | `konet_web/user_socket_test.exs` | poignée de main, IP derrière proxy dans les deux sens |
 | `konet_web/client_ip_test.exs` | lecture de `X-Forwarded-For` par la droite, nombre de sauts |
-| `konet_web/admin_controller_test.exs` | `POST /api/broadcast` : succès, 400 JSON, clé vérifiée d'abord |
+| `konet_web/admin_controller_test.exs` | `POST /api/broadcast` : succès, 400 et 413 JSON, clé vérifiée d'abord ; `/metrics` |
 | `konet_web/controllers/studio_auth_controller_test.exs` | connexion au Studio, sessions liées au mot de passe, limite d'essais |
 | `konet_web/cors_test.exs` | CORS et origines alignés |
+| `konet_web/live/broadcast_live_test.exs` | la page Broadcast : envoi, refus |
 | `konet_web/live/keys_live_test.exs` | la page Keys sans mot de passe |
 | `konet/floor_test.exs` | prise, libération, balayage, moniteurs, annonces |
 | `konet/binary_mode_test.exs` | modes, course entre premiers arrivants, plafond |
-| `konet/history_test.exs` | rejeu, TTL, survie au départ du dernier membre |
+| `konet/history_test.exs` | rejeu, reprise, ordre sous concurrence, TTL |
+| `konet/presence_test.exs` | `members/1` égal au `list/2` du suivi, annonces groupées |
 | `konet/rate_limiter_test.exs` | budgets et nettoyage |
 | `konet/metrics_test.exs` | jauge de connexions, compteur sans GenServer |
 | `konet/webhooks_test.exs` | signature, reprises, plafond, TLS, contre un vrai écouteur HTTP |
@@ -49,7 +53,7 @@ voisins.
 
 `conformance/` : un vrai `konet-server` (port 4009, secret propre, historique
 actif, limites relevées, `KONET_MULTIPLEX_MAX_MEMBERS=2`), et le même scénario
-de 22 étapes joué par les SDK JS, Go et Python. Les étapes et la façon d'ajouter
+de 29 étapes joué par les SDK JS, Go et Python. Les étapes et la façon d'ajouter
 un langage : [`conformance/README.md`](../conformance/README.md).
 
 C'est le seul test qui vérifie que les deux moitiés du protocole s'accordent :
@@ -84,6 +88,11 @@ le garde-fou : ne pas le supprimer pour faire passer un changement.
 | CORS ouvert alors que `check_origin` était restreint | `cors_test.exs` |
 | Budget de connexions global derrière un proxy | `user_socket_test.exs` |
 | Historique jamais purgé | `history_test.exs` |
+| Une copie de la présence de tout le serveur à chaque join | `presence_test.exs` |
+| Une trame par arrivée et par membre quand une salle se remplit | `presence_test.exs` |
+| Un membre se faisait passer pour le serveur (`phx_close`, `konet:floor`) | `room_channel_test.exs`, étape 29 |
+| Limite de 1 024 fichiers ouverts dans le conteneur : tous les clients coupés vers 1 000 | `rel/env.sh.eex` ; aucun test automatique, voir `loadtest/` avec `-clients 3000` contre l'image |
+| Un `payload` qui n'est pas un objet faisait tomber le canal | `room_channel_test.exs` |
 | Récursion sans fin dans `Floor.acquire` sous contention | `floor_test.exs` |
 | Un moniteur de plus par appui sur le floor | `floor_test.exs` |
 | Un autre onglet ou une socket périmée du même utilisateur qui coupe la parole en se fermant | `floor_test.exs`, `room_channel_test.exs` |

@@ -35,7 +35,7 @@ defmodule KonetWeb.Studio.PresenceLive do
     Konet.ChannelRegistry.list()
     |> Enum.map(fn %{id: room_id} ->
       users =
-        Konet.Presence.list("room:#{room_id}")
+        Konet.Presence.members("room:#{room_id}")
         |> Enum.map(fn {user_id, %{metas: [meta | _]}} ->
           %{
             user_id: user_id,
@@ -52,7 +52,7 @@ defmodule KonetWeb.Studio.PresenceLive do
   defp user_meta(nil, _user_id), do: %{}
 
   defp user_meta(room_id, user_id) do
-    case Map.get(Konet.Presence.list("room:#{room_id}"), user_id) do
+    case Map.get(Konet.Presence.members("room:#{room_id}"), user_id) do
       %{metas: [meta | _]} -> meta
       _ -> %{}
     end

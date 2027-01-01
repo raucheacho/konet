@@ -114,14 +114,14 @@ defmodule Konet.TablesTest do
     on_exit(fn -> Application.put_env(:konet, :history_limit, 0) end)
 
     Konet.History.forget("tables-history")
-    Konet.History.record("tables-history", "kept", %{"n" => 1})
-    :sys.get_state(Konet.History)
-
-    assert [%{event: "kept"}] = Konet.History.list("tables-history")
+    Konet.Broadcast.publish("tables-history", "kept", %{"n" => 1})
+    %{position: position} = Konet.History.replay("tables-history", nil)
 
     restart(Konet.History)
 
-    assert [%{event: "kept"}] = Konet.History.list("tables-history")
+    # The position too: members must be able to resume across the crash.
+    assert %{messages: [%{event: "kept"}]} = Konet.History.replay("tables-history", nil)
+    assert %{recovered: true} = Konet.History.replay("tables-history", position)
   end
 
   test "rate limit counters survive a RateLimiter crash" do

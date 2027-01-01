@@ -1,3 +1,7 @@
+---
+description: "Konet API reference: the WebSocket API built on Phoenix Channels and the HTTP admin API for backends and monitoring."
+---
+
 import { Callout } from 'nextra/components'
 
 # API Reference
@@ -41,6 +45,27 @@ payload; the server relays it under that inner name:
 ["1", "2", "room:lobby", "broadcast", { "event": "message", "payload": { "text": "hi" } }]
 ```
 
+When the server keeps [history](/reference/channels#history-replay), a relayed
+message carries its position in the room in `ref`, which is otherwise `null`:
+
+```json
+[null, "q3Zk1xRb:42", "room:lobby", "message", { "text": "hi" }]
+```
+
+To recover after a cut, join with the last position you received,
+`{ "recover": "q3Zk1xRb:42" }`, or `{ "recover": null }` the first time. The join
+reply says `"replay": true` when a `konet:history` follows, which then always
+comes, even empty:
+
+```json
+{ "messages": [], "position": "q3Zk1xRb:42", "recovered": true }
+```
+
+Messages received between the join and this push may also be in it: hold them
+back, then drop those whose number is not above the one in `position`. The part
+before the colon changes when the room's numbering starts again, and its numbers
+are then not comparable.
+
 Binary frames use Phoenix's own framing instead, which is what makes them
 usable at a media rate — see [Binary Frames & Floor Control](/reference/binary).
 
@@ -73,7 +98,10 @@ Inside a joined channel:
 | Reason | Reply to |
 |--------|----------|
 | `rate_limited` | a broadcast over `KONET_RATE_LIMIT`, or binary frames over `KONET_RATE_LIMIT_BINARY` |
-| `unsupported_event` | an event the server does not know; the channel stays joined |
+| `publish_denied` | a broadcast, a binary frame or a floor request from a token whose `publish` claim leaves this topic out — see [Listen-Only Tokens](/reference/authentication#listen-only-tokens) |
+| `message_too_large` | a message or binary frame over `KONET_MAX_MESSAGE_BYTES`, given as `max_bytes` — see [Message Size](/reference/channels#message-size) |
+| `reserved_event` | a broadcast under a [reserved name](/reference/channels#reserved-names) |
+| `unsupported_event` | an event the server does not know, or a broadcast whose `payload` is not an object; the channel stays joined |
 | `floor_held`, `not_holder`, `floor_disabled`, `floor_required` | floor control — see [Binary Frames & Floor Control](/reference/binary#refusals) |
 
 An accepted broadcast gets no reply at all: only refusals are answered.
@@ -106,7 +134,7 @@ Use `lobby`, not `room:lobby`. This matches `konet publish lobby '{...}'`.
 ### `GET /api/health`
 
 ```json
-{ "status": "ok", "version": "0.6.0", "connections": 12, "uptime_seconds": 3841 }
+{ "status": "ok", "version": "0.8.0", "connections": 12, "uptime_seconds": 3841 }
 ```
 
 ### `GET /api/channels`
@@ -155,6 +183,10 @@ gets a `400` naming it:
 { "error": "event is required: a non-empty string" }
 ```
 
+`event` cannot be a [reserved name](/reference/channels#reserved-names). `payload`
+must be a JSON object, and one over `KONET_MAX_MESSAGE_BYTES` gets a
+`413`.
+
 Unlike a socket, this endpoint has no rate limit: only the service key reaches
 it, and the caller is a trusted backend.
 
@@ -166,13 +198,27 @@ it, and the caller is a trusted backend.
   "messages_total": 91234,
   "messages_per_second": 47,
   "uptime_seconds": 3841,
-  "channels": 5
+  "channels": 5,
+  "refusals_total": 3,
+  "memory_bytes": 92274688
 }
 ```
 
 ### `GET /metrics`
 
-The same numbers in Prometheus text format: `konet_connections`,
-`konet_channels`, `konet_messages_total`, `konet_messages_per_second`,
-`konet_uptime_seconds`. Scrape it with `bearer_token` set to your service key —
+Prometheus text format:
+
+| Metric | Type | Meaning |
+|--------|------|---------|
+| `konet_connections` | gauge | open WebSocket connections |
+| `konet_channels` | gauge | rooms with at least one member |
+| `konet_messages_total` | counter | messages received, JSON and binary |
+| `konet_messages_per_second` | gauge | the same, over the last second |
+| `konet_refusals_total{on, reason}` | counter | what was refused: `on` is `connect`, `join`, `message` or `binary`, `reason` the one given to the client |
+| `konet_message_duration_seconds{kind}` | histogram | time to check a message and hand it to every member; `kind` is `message` or `binary` |
+| `konet_memory_bytes` | gauge | memory allocated by the server |
+| `konet_run_queue` | gauge | processes waiting for a CPU |
+| `konet_uptime_seconds` | counter | seconds since boot |
+
+Scrape it with `bearer_token` set to your service key —
 see [Configuration](/server/configuration#monitoring).

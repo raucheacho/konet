@@ -1,3 +1,7 @@
+---
+description: "Install the Konet CLI, start a self-hosted realtime server with Docker and subscribe to your first WebSocket channel in a few minutes."
+---
+
 # Getting Started
 
 This guide walks you through installing Konet and running your first channel subscription.
@@ -89,13 +93,13 @@ connections and message rates.
 
 Use the `anon_key` from `konet.config.toml` as the token below.
 
-### JavaScript
+### TypeScript / JavaScript
 
 ```bash
 npm install @raucheacho/konet-js
 ```
 
-```js
+```ts
 import { createClient } from '@raucheacho/konet-js'
 
 const client = createClient('ws://localhost:4000/socket', {
@@ -184,7 +188,7 @@ channel.on('message', (payload) => console.log(payload))
 channel.send('message', { text: 'Hello Konet!' })
 ```
 
-Same API as the JavaScript SDK, plus automatic reconnection when the app
+Same API as the TypeScript SDK, plus automatic reconnection when the app
 returns to the foreground — see [React Native](/sdks/react-native).
 
 On a physical device, `localhost` is the phone, not your machine: use your

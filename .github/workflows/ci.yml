@@ -97,6 +97,9 @@ jobs:
       # -race because the client runs a read loop and a heartbeat loop against
       # shared channel state; the reconnect path is exactly where that races.
       - run: go test -race ./...
+      # The load test is built on this SDK, and run by hand.
+      - run: go vet ./...
+        working-directory: loadtest
 
   sdk-js:
     name: SDK (JavaScript)

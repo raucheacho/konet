@@ -1,4 +1,11 @@
 import { splitSender } from "./binary.js";
+import type {
+  BinaryEvent,
+  JsonEvent,
+  KonetEvents,
+  LooseEvent,
+  UntypedEvents,
+} from "./events.js";
 import { Presence, PresenceMap } from "./presence.js";
 
 export type ChannelState = "idle" | "joining" | "joined" | "errored" | "leaving";
@@ -27,7 +34,7 @@ export interface ChannelOptions {
  * `sender` is only set for a binary frame on a `"multiplex"` topic: the user id
  * of the member who sent it, as stamped by the server.
  */
-type EventHandler = (payload: unknown, sender?: string) => void;
+type EventHandler<Payload = unknown> = (payload: Payload, sender?: string) => void;
 
 /**
  * Why the server refused binary frames, delivered as the channel's
@@ -35,7 +42,11 @@ type EventHandler = (payload: unknown, sender?: string) => void;
  */
 export interface KonetBinaryError {
   topic: string;
-  /** `"floor_required"` (exclusive topic, floor not held) or `"rate_limited"`. */
+  /**
+   * `"floor_required"` (exclusive topic, floor not held), `"publish_denied"`
+   * (the token may not send on this topic), `"message_too_large"` or
+   * `"rate_limited"`.
+   */
   reason: string;
 }
 
@@ -51,7 +62,10 @@ const BINARY_ERROR_INTERVAL_MS = 1_000;
  * existed, so code comparing it keeps working.
  */
 export class KonetRequestError extends Error {
-  /** The server's reason, e.g. `"floor_held"`, `"not_holder"`, `"floor_disabled"`. */
+  /**
+   * The server's reason, e.g. `"floor_held"`, `"not_holder"`,
+   * `"floor_disabled"`, `"publish_denied"`.
+   */
   readonly reason: string;
   /** Who holds the floor, when the reason is `"floor_held"`. */
   readonly holder?: string;
@@ -70,7 +84,7 @@ export interface KonetSendError {
   /** The application event name passed to `send()`. */
   event: string;
   payload: unknown;
-  /** Server-supplied reason, e.g. "rate_limited". */
+  /** Server-supplied reason, e.g. "rate_limited", "publish_denied" or "message_too_large". */
   reason: string;
 }
 
@@ -91,7 +105,23 @@ interface JoinWaiter {
 // silent for this long is assumed to have gone through and stops being tracked.
 const SEND_REPLY_GRACE_MS = 10_000;
 
-export class Channel {
+/** Whether a position, `"<epoch>:<number>"`, comes after another. */
+function isAfter(position: string, other: string | null): boolean {
+  if (other === null) return true;
+  const [epoch, number] = position.split(":");
+  const [otherEpoch, otherNumber] = other.split(":");
+  return epoch !== otherEpoch || Number(number) > Number(otherNumber);
+}
+
+/**
+ * A topic the client joined, or can join.
+ *
+ * `Events` maps the application's event names to their payloads; declare it
+ * through `client.channel<Events>(topic)`. An event whose payload is a
+ * `Uint8Array` is a binary one. Types only: nothing is checked at runtime, and a
+ * payload is whatever the other member sent.
+ */
+export class Channel<Events extends object = UntypedEvents> {
   readonly topic: string;
 
   private state: ChannelState = "idle";
@@ -110,6 +140,7 @@ export class Channel {
   private isOpen: () => boolean;
   private requestedBinaryMode: BinaryMode | undefined;
   private confirmedBinaryMode: BinaryMode | null = null;
+  private confirmedCanPublish: boolean | null = null;
 
   // Whether the application wants this channel joined. Survives socket drops,
   // so a reconnect knows what to restore; cleared only by unsubscribe(), so a
@@ -118,6 +149,14 @@ export class Channel {
   private joinWaiters: JoinWaiter[] = [];
   private pendingSends: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private binaryErrorAt: Map<string, number> = new Map();
+
+  // Where this client is in the room's history: the position of the last
+  // message it delivered. Sent on every join, so that a reconnect gets what it
+  // missed. Forgotten by unsubscribe(): coming back later is a fresh start.
+  private position: string | null = null;
+  // Live messages received before the replay of what came before them. Null when
+  // there is nothing to wait for.
+  private held: PhxMessage[] | null = null;
 
   constructor(
     topic: string,
@@ -156,6 +195,16 @@ export class Channel {
   }
 
   /**
+   * Whether this client may send on the topic, from its token's `publish`
+   * claim. `null` means unknown: the channel is not joined, or the server is
+   * older than the claim and lets every member send. Disable an interface on
+   * `=== false`, never on a falsy value.
+   */
+  get canPublish(): boolean | null {
+    return this.confirmedCanPublish;
+  }
+
+  /**
    * Join the channel. Resolves once the server confirms.
    *
    * Safe to call before the socket is open: the join is issued as soon as the
@@ -190,10 +239,29 @@ export class Channel {
 
     this.state = "idle";
     this.joinRef = null;
+    this.position = null;
+    this.held = null;
     this.clearPendingSends();
   }
 
-  on(event: string, handler: EventHandler): () => void {
+  /**
+   * Listen to an event. Returns a function that removes the handler.
+   *
+   * Konet's own events (`KonetEvents`) are always typed, and so are the ones
+   * declared in `Events`. On an untyped channel any other payload is `unknown`,
+   * unless the handler says what it expects: `(data: Uint8Array) => …`.
+   */
+  on<K extends keyof KonetEvents>(
+    event: K,
+    handler: (payload: KonetEvents[K]) => void
+  ): () => void;
+  on<K extends keyof Events & string>(event: K, handler: EventHandler<Events[K]>): () => void;
+  on<Payload = unknown>(event: LooseEvent<Events>, handler: EventHandler<Payload>): () => void;
+  on(event: string, handler: (payload: any, sender?: string) => void): () => void {
+    return this.addHandler(event, handler);
+  }
+
+  private addHandler(event: string, handler: EventHandler): () => void {
     const list = this.handlers.get(event) ?? [];
     list.push(handler);
     this.handlers.set(event, list);
@@ -209,10 +277,20 @@ export class Channel {
    *
    * Konet does not acknowledge accepted broadcasts, so there is nothing to
    * await — this stays fire-and-forget. It does reply when it *refuses* one
-   * (rate limiting, an unsupported payload), and that reply is surfaced two
+   * (rate limiting, no right to publish, an unsupported payload), and that reply is surfaced two
    * ways: through the optional `onError` callback for this specific call, and
    * as a channel-level `"send_error"` event for centralised logging.
    */
+  send(
+    event: LooseEvent<Events>,
+    payload?: unknown,
+    onError?: (error: KonetSendError) => void
+  ): void;
+  send<K extends JsonEvent<Events> & keyof Events>(
+    event: K,
+    payload: Events[K],
+    onError?: (error: KonetSendError) => void
+  ): void;
   send(
     event: string,
     payload: unknown = {},
@@ -251,7 +329,7 @@ export class Channel {
    * `data` is copied into the frame, so the caller may reuse its buffer
    * immediately — which the audio path does, every 20 ms.
    */
-  sendBinary(event: string, data: Uint8Array): void {
+  sendBinary(event: BinaryEvent<Events>, data: Uint8Array): void {
     if (this.state !== "joined") {
       throw new Error(`Channel ${this.topic} is not joined`);
     }
@@ -301,7 +379,7 @@ export class Channel {
         reject(new Error(`${event}: no reply`));
       }, SEND_REPLY_GRACE_MS);
 
-      this.on(`phx_reply:${ref}`, (payload) => {
+      this.addHandler(`phx_reply:${ref}`, (payload) => {
         clearTimeout(timer);
         const reply = payload as { status: string; response: unknown };
         if (reply.status === "ok") resolve(reply.response);
@@ -336,6 +414,19 @@ export class Channel {
 
   /** @internal called by KonetClient when a message arrives for this topic */
   _receive(msg: PhxMessage): void {
+    // Only a message the server keeps in history has a position, in `ref`. A
+    // reply or a push has a `joinRef`, which also tells the server's own
+    // konet:history from a broadcast someone gave that name.
+    if (msg.joinRef === null && msg.ref !== null) {
+      if (this.held) this.held.push(msg);
+      else this.deliverKept(msg);
+      return;
+    }
+    if (msg.joinRef !== null && msg.event === "konet:history") {
+      this.replayed(msg.payload as KonetEvents["konet:history"] & { position?: string });
+      return;
+    }
+
     switch (msg.event) {
       case "phx_reply": {
         const resp = msg.payload as { status: string; response: unknown };
@@ -372,6 +463,32 @@ export class Channel {
     }
   }
 
+  private deliverKept(msg: PhxMessage): void {
+    this.position = msg.ref;
+    this.emit(msg.event, msg.payload);
+  }
+
+  private replayed(replay: KonetEvents["konet:history"] & { position?: string }): void {
+    const resuming = this.position !== null;
+    this.position = replay.position ?? null;
+
+    // Nothing missed is not worth an event; something lost is, even when there
+    // is nothing left to show for it.
+    if (replay.messages.length > 0 || (resuming && !replay.recovered)) {
+      this.emit("konet:history", replay);
+    }
+    this.releaseHeld();
+  }
+
+  /** Deliver the live messages held back, minus those the replay contained. */
+  private releaseHeld(): void {
+    const held = this.held ?? [];
+    this.held = null;
+    for (const msg of held) {
+      if (isAfter(msg.ref!, this.position)) this.deliverKept(msg);
+    }
+  }
+
   /** @internal the socket is (re)open — restore the join the server lost */
   _rejoin(): void {
     if (!this.wantsJoin) return;
@@ -384,6 +501,8 @@ export class Channel {
     if (this.state === "joined" || this.state === "joining") this.state = "idle";
     this.joinRef = null;
     this.confirmedBinaryMode = null;
+    this.confirmedCanPublish = null;
+    this.held = null;
 
     // Konet only replies to a broadcast it refused, so an in-flight send whose
     // socket died is indistinguishable from one that was accepted. Drop the
@@ -395,6 +514,7 @@ export class Channel {
     this.state = "joining";
     const ref = this.nextRef();
     this.joinRef = ref;
+    this.held = [];
 
     this.onceReply(ref, (response: { status: string; response: unknown }) => {
       // A reply from a join that a reconnect already superseded.
@@ -402,11 +522,18 @@ export class Channel {
 
       if (response.status === "ok") {
         this.state = "joined";
-        const reply = response.response as { binary_mode?: BinaryMode } | null;
+        const reply = response.response as {
+          binary_mode?: BinaryMode;
+          can_publish?: boolean;
+          replay?: boolean;
+        } | null;
         this.confirmedBinaryMode = reply?.binary_mode ?? "exclusive";
+        this.confirmedCanPublish = reply?.can_publish ?? null;
+        if (!reply?.replay) this.releaseHeld();
         this.resolveJoinWaiters();
       } else {
         this.state = "errored";
+        this.held = null;
         // wantsJoin stays set: a rejection is often a stale or expired token,
         // and the next reconnect should try again with whatever token the
         // client holds by then.
@@ -425,7 +552,10 @@ export class Channel {
       ref,
       topic: this.topic,
       event: "phx_join",
-      payload: this.requestedBinaryMode ? { binary_mode: this.requestedBinaryMode } : {},
+      payload: {
+        recover: this.position,
+        ...(this.requestedBinaryMode && { binary_mode: this.requestedBinaryMode }),
+      },
     });
   }
 

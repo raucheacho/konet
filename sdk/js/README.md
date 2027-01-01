@@ -1,6 +1,6 @@
 # @raucheacho/konet-js
 
-Type-safe JavaScript/TypeScript client for [Konet](https://github.com/raucheacho/konet),
+TypeScript client, usable from JavaScript, for [Konet](https://github.com/raucheacho/konet),
 the self-hosted realtime engine (channels, presence, broadcast). Works in
 browsers and Node.js.
 
@@ -27,6 +27,32 @@ channel.send('message', { text: 'Hello!' })
 ```
 
 `createClient` connects immediately. Call `client.disconnect()` to close the socket.
+
+## Typed events
+
+Konet's own events are typed on every channel: `konet:floor`, `konet:history`,
+`presence`, `send_error`, `binary_error` and `error`. Declare yours when you
+create the channel, and both `on()` and `send()` check them:
+
+```ts
+interface LobbyEvents {
+  message: { text: string }
+  voice: Uint8Array // a binary event: sendBinary(), not send()
+}
+
+const lobby = client.channel<LobbyEvents>('room:lobby')
+
+lobby.on('message', ({ text }) => console.log(text)) // text: string
+lobby.send('message', { text: 'Hello!' })
+lobby.send('mesage', { text: 'Hello!' }) // error: no such event
+```
+
+Without a declaration any event name is accepted and its payload is `unknown`. A
+handler can still say what it expects: `channel.on('a', (data: Uint8Array) => …)`.
+A function that takes any channel, typed or not, asks for a `Channel<any>`.
+
+These are compile-time types. Konet relays payloads without looking at them, so
+validate what comes from clients you do not control.
 
 ## Options
 
@@ -89,6 +115,13 @@ This matters most on high-frequency streams (audio, telemetry), where the
 server's per-socket rate limit is reached silently otherwise. Raise it with
 `KONET_RATE_LIMIT` on the server if you see `rate_limited` under normal load.
 
+## Listen-only channels
+
+`channel.canPublish` is `false` when the client's token may only listen to the
+room, and `null` when unknown (not joined, or a server older than 0.8.0): compare
+with `false`. Sending anyway is refused with `publish_denied`. Details:
+[listen-only tokens](https://konet.raucheacho.com/reference/authentication#listen-only-tokens).
+
 ## Suspended environments
 
 `setInterval` is a scheduler, not a clock: browsers throttle timers in inactive
@@ -125,10 +158,10 @@ ptt.on('konet:floor', ({ holder }) => { /* user id, or null when free */ })
 // A call — "multiplex": everyone sends at once, no floor.
 const call = client.channel('room:call-7', { binaryMode: 'multiplex' })
 await call.subscribe()
-call.on('a', (data, sender) => { /* sender: who sent this frame */ })
+call.on('a', (data: Uint8Array, sender?: string) => { /* sender: who sent this frame */ })
 call.sendBinary('a', frame)
 
-// A refused frame (no floor, rate limited), at most once per reason per second.
+// A refused frame (no floor, no right to send, rate limited), at most once per reason per second.
 call.on('binary_error', (e) => { /* { topic, reason } */ })
 ```
 

@@ -1,11 +1,15 @@
+---
+description: "Track who is online in a Konet channel: how presence works, user metadata, the client API and presence events."
+---
+
 # Presence
 
 Presence tracks which users are online in a channel and what metadata they share.
 
 ## How It Works
 
-When a user joins a channel, the server automatically tracks them via
-`Phoenix.Presence`, keyed on their user id (the token's `sub`). The current
+When a user joins a channel, the server automatically tracks them,
+keyed on their user id (the token's `sub`). The current
 state is pushed to the joiner right after the join, and every other member
 receives a diff.
 
@@ -25,13 +29,13 @@ look them up from the user id in your own backend.
 
 ## Client API
 
-The **JavaScript** and **React Native** SDKs merge snapshots and diffs for you.
+The **TypeScript** and **React Native** SDKs merge snapshots and diffs for you.
 The Go and Python SDKs deliver the raw `presence_state` / `presence_diff` events
 to your own handler.
 
-### JavaScript
+### TypeScript
 
-```js
+```ts
 // the SDK merges state + diffs and emits the current member list
 channel.on('presence', (users) => {
   // [{ id: 'user_1', metas: [{ online_at, room, role, phx_ref }] }, ...]
@@ -67,7 +71,12 @@ channel.on("presence_diff", lambda p: print("diff:", p))
 - `presence_state` — full snapshot, `{ "<user id>": { "metas": [...] } }`, sent
   to the joiner after the join
 - `presence_diff` — `{ joins: {...}, leaves: {...} }` in the same shape, sent to
-  every member on each change
+  every member. Changes less than 50 ms apart come in one diff, so a room that
+  fills up at once does not flood its members
+
+One diff can hold both a join and a leave of the same user, when they reconnect.
+Apply `joins` first, then remove the metas in `leaves` by their `phx_ref`: the
+user is gone only when no meta is left.
 
 From your backend, `GET /api/presence/:channel` returns the same list — see
 [API Reference](/reference#get-apipresencechannel).

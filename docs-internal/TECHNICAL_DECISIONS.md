@@ -35,6 +35,7 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
 | 17 | Le CLI couvre toutes les variables du serveur, garanti par un test | Solide (décidé le 2026-12-09) |
 | 18 | L'IP du client lue par la droite de `X-Forwarded-For` | Solide (décidé le 2026-12-09) |
 | 19 | Pas de budget pour le broadcast HTTP | Solide |
+| 20 | Reprise après coupure : position dans `ref`, reprise demandée par le client | Solide (décidé le 2027-01-01) |
 
 ## 2. Les décisions
 
@@ -73,6 +74,10 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
   autorité ».
 - **Limites** : la montée en charge est verticale ; deux instances donneraient
   le même floor à deux personnes.
+- **Mesuré** (2027-01-01, `loadtest/`) : 100 000 messages livrés par seconde à 2 000
+  clients, p99 de 11 ms, sur un portable partagé avec le générateur ; environ 60 Ko
+  par connexion ([Capacity](../docs/pages/server/capacity.mdx)). Le nœud unique
+  n'est donc pas le premier mur : décidé de ne pas faire de cluster pour l'instant.
 - **Quand y revenir** : quand un VPS plus gros ne suffit plus, ou quand une
   coupure pendant un déploiement devient inacceptable.
 
@@ -107,8 +112,16 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
 - **Raison** [Documentée, `room_channel.ex`] : garder le comportement d'origine
   pour les clés partagées, tout en permettant des salles privées par jeton émis
   par le backend.
-- **Limites** : le claim borne le join, pas l'émission ; pas de rôles par salle.
-- **Quand y revenir** : si un usage demande des salles en lecture seule.
+- **Le droit de diffuser** [Décision du 2027-01-01] : un second claim facultatif,
+  `publish`, mêmes motifs. Absent, rien ne change ; mal formé, il ferme le droit.
+  Konet ne connaît toujours pas de rôle : le backend décide, le jeton porte le
+  droit. `can_publish` absent de la réponse veut dire « inconnu » dans les SDK,
+  pour ne pas bloquer une interface devant un ancien serveur.
+- **Limites** : le droit vaut pour la salle entière et pour la durée de la
+  connexion ; l'anon key, sans claim, y échappe ([SECURITY.md](SECURITY.md)) ;
+  les auditeurs comptent dans `KONET_MULTIPLEX_MAX_MEMBERS`.
+- **Quand y revenir** : si un direct vocal demande plus d'auditeurs que le
+  plafond, ne compter que les émetteurs.
 
 ### 7. Pas d'accusé pour un broadcast accepté
 
@@ -245,3 +258,18 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
   et elle permet déjà tout le reste ; limiter un backend de confiance perdrait
   ses messages sans bruit.
 - **Quand y revenir** : si des clés service sont un jour données à des tiers.
+
+### 20. Reprise après coupure : position dans `ref`, demandée par le client
+
+- **Constat** : le serveur numérote les messages gardés ; la position voyage dans le
+  champ `ref` de la trame, nul jusque-là sur un broadcast ; le client la renvoie au
+  join.
+- **Raison** : seul le client sait ce qu'il a reçu, un serveur croit livrées les
+  trames parties dans une connexion morte. La position n'est pas dans la charge, qui
+  reste exactement celle de l'émetteur, et un ancien SDK ignore `ref` : rien ne casse.
+  Les messages manqués arrivent par `konet:history` et non comme des événements
+  ordinaires : une application qui l'écoutait déjà en profite sans changer, et
+  `recovered` lui dit s'il faut ajouter ou remplacer.
+- **Limites** : ne dépasse pas le tampon ni un redémarrage ; actif seulement avec
+  `KONET_HISTORY_LIMIT`. Les trames binaires ne sont pas reprises.
+- **Alternatives** : Centrifugo rejoue les messages manqués comme du direct.

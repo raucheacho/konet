@@ -42,6 +42,7 @@ RUN npm install --prefix assets
 COPY priv priv
 COPY lib lib
 COPY assets assets
+COPY rel rel
 
 RUN mix assets.deploy
 RUN mix compile

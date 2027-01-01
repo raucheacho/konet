@@ -1,3 +1,7 @@
+---
+description: "Konet channels: topic names, lifecycle, authorization, history replay for late joiners and rate limiting."
+---
+
 # Channels
 
 Channels are the core pub/sub primitive in Konet.
@@ -22,7 +26,7 @@ webhooks call the room: `room:project:42` is the room `project:42`.
 
 ### Join
 
-```js
+```ts
 const channel = client.channel('room:lobby')
 await channel.subscribe()
 ```
@@ -31,12 +35,12 @@ The server replies `ok` or refuses with a reason (see
 [API Reference](/reference#errors)). Right after a successful join it pushes:
 
 1. `presence_state` — who is in the room, you included;
-2. `konet:history` — recent broadcasts, only when
-   [history](#history-replay) is enabled and the room has some.
+2. `konet:history` — recent broadcasts, or those you missed while disconnected,
+   only when [history](#history-replay) is enabled and there are some.
 
 ### Broadcast
 
-```js
+```ts
 channel.send('message', { text: 'Hello!' })
 ```
 
@@ -45,15 +49,23 @@ when enabled, and relays it to **every** member of the room — including you.
 Filter your own messages out by an id you put in the payload if you do not want
 them back.
 
-An accepted broadcast is not acknowledged; only a refusal (`rate_limited`) gets
-a reply, which the JavaScript SDK reports as a `send_error` event.
+An accepted broadcast is not acknowledged; only a refusal (`rate_limited`,
+`publish_denied`, `message_too_large`, `reserved_event`) gets a reply, which the SDKs report as a `send_error` event.
+
+#### Reserved Names
+
+An event may have any name except those Konet uses itself: whatever starts with
+`konet:` or `phx_`, and `presence`, `presence_state`, `presence_diff`,
+`send_error` and `binary_error`. A broadcast under one of them is refused with
+`reserved_event`, so what you receive under these names always comes from the
+server or the SDK, never from another member.
 
 Your backend can broadcast too, without a socket: `POST /api/broadcast` with the
 service key — see [API Reference](/reference#post-apibroadcast).
 
 ### Listen
 
-```js
+```ts
 channel.on('message', (payload) => {
   console.log(payload)
 })
@@ -61,7 +73,7 @@ channel.on('message', (payload) => {
 
 ### Leave
 
-```js
+```ts
 channel.unsubscribe()
 ```
 
@@ -77,21 +89,55 @@ To make a channel private, mint the client's token with a `channels` claim (see 
 { "status": "error", "response": { "reason": "unauthorized" } }
 ```
 
-The claim controls who may **join**. Once joined, any member may broadcast to the
-room.
+`channels` controls who may **join**. Once joined, any member may broadcast to
+the room, unless its token carries a `publish` claim that leaves the topic out —
+see [Listen-Only Tokens](/reference/authentication#listen-only-tokens). The join
+reply tells the client, as `channel.canPublish`:
+
+```json
+{ "status": "ok", "response": { "binary_mode": "exclusive", "can_publish": false, "replay": false } }
+```
 
 ## History Replay
 
 With `KONET_HISTORY_LIMIT=N` set on the server, each room keeps its last N broadcasts in memory, and a client that joins late receives them in one push right after `presence_state`:
 
-```js
-channel.on("konet:history", ({ messages }) => {
+```ts
+channel.on("konet:history", ({ messages, recovered }) => {
   // messages: [{ event, payload, timestamp }, ...] oldest first
+  if (recovered) append(messages)   // back from a cut: exactly what you missed
+  else replaceWith(messages)        // everything the server still has
 })
 ```
 
 Register the handler before calling `subscribe()`, since the push follows the
 join immediately.
+
+### Recovering From a Lost Connection
+
+The server numbers the messages it keeps, and the SDKs remember the last one
+they delivered. When a connection drops, the SDK reconnects, joins again and
+asks for what followed: `konet:history` then carries only the missed messages,
+with `recovered: true`. Live messages that arrive in the meantime are delivered
+after them, each message once.
+
+`recovered` is `false` when Konet cannot vouch for the gap: on a first join, when
+more was missed than the buffer holds, after `KONET_HISTORY_TTL`, or when the
+server restarted. `messages` is then the whole buffer, and replaces what you
+display. If your backend stores the messages, this is the moment to reload them.
+
+Nothing missed means no event. Leaving with `unsubscribe()` forgets the position:
+joining again is a first join.
+
+Size `KONET_HISTORY_LIMIT` for the cut you want to survive: every JSON event of
+the room counts, so a room with 10 messages a second needs 300 for 30 seconds.
+For a live position or a cursor, where only the last value matters, missing a few
+is harmless and a small buffer is enough.
+
+Recovery needs the server and the SDK to be 0.8.0 or later. An older SDK still
+receives the whole buffer on every join.
+
+### What It Is Not
 
 This is a replay buffer, not storage — it survives an empty room (an agent can
 broadcast before anyone is listening) but not a server restart. A room's buffer
@@ -103,6 +149,22 @@ is off by default. Binary frames are never recorded.
 A channel also carries binary frames, for anything at a media rate — audio, in
 practice. They come with floor control, which decides who is allowed to send.
 See [Binary Frames & Floor Control](/reference/binary).
+
+## Message Size
+
+A message, JSON or binary, may weigh up to `KONET_MAX_MESSAGE_BYTES` (default
+262,144: 256 KB), counted on the whole WebSocket frame. A heavier one is refused,
+and the connection stays open:
+
+```json
+{ "status": "error", "response": { "reason": "message_too_large", "max_bytes": 262144 } }
+```
+
+Over four times the limit, the server closes the connection with code `1009`
+instead. Send large files through your own storage, and broadcast their URL.
+
+A `payload` must be a JSON object. Anything else is refused with
+`unsupported_event`.
 
 ## Rate Limiting
 

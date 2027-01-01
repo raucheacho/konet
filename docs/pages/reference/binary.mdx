@@ -1,3 +1,7 @@
+---
+description: "Send audio and other binary data over WebSocket with Konet, and use floor control to build push-to-talk."
+---
+
 # Binary Frames & Floor Control
 
 A way to send data at a media rate, and — when the application needs it — a way
@@ -13,7 +17,7 @@ A topic runs one of two modes, chosen at join:
 | `exclusive` (default) | the floor holder only | half-duplex: push-to-talk, a radio net, a turn-taking game — a second sender must be *told no* rather than mixed in |
 | `multiplex` | every member, at any time | full-duplex: a call, where both sides talk at once |
 
-```js
+```ts
 // push-to-talk: nothing to ask for, exclusive is the default
 const ptt = client.channel('room:team-42:ptt')
 
@@ -36,8 +40,12 @@ Every member of a multiplex topic — including one that only sends text — mus
 therefore join with `binaryMode: 'multiplex'`. The mode is forgotten once the
 last member leaves.
 
+This holds for [listeners](/reference/authentication#listen-only-tokens) too. A
+listener that joins an empty call room without asking for `multiplex` makes it
+`exclusive`, and the speakers are then refused.
+
 **A multiplex topic has a member ceiling**, `KONET_MULTIPLEX_MAX_MEMBERS`
-(default 16). Every member may send, and with *n* senders the server relays
+(default 16), listeners included. Every member may send, and with *n* senders the server relays
 *n × (n − 1)* streams — on a single node, one oversized topic would slow every
 other. A joiner beyond the ceiling is refused:
 
@@ -56,7 +64,7 @@ which is all it ever did.
 In `exclusive` mode only. At most one member of a topic holds the floor at a
 time.
 
-```js
+```ts
 const channel = client.channel('room:team-42:ptt')
 await channel.subscribe()
 
@@ -64,7 +72,8 @@ try {
   await channel.acquireFloor()
   // you may now send binary frames
 } catch (error) {
-  // someone else is talking; error.holder names them
+  // someone else is talking
+  if (error instanceof KonetRequestError) console.log(error.holder)
 }
 
 await channel.releaseFloor()
@@ -73,7 +82,7 @@ await channel.releaseFloor()
 Everyone on the topic — including the holder — receives an announcement, so a
 UI can show who is talking without asking:
 
-```js
+```ts
 channel.on('konet:floor', ({ holder }) => {
   // holder is a user id, or null when the floor is free
 })
@@ -108,7 +117,11 @@ which is how a holder whose floor expired finds out.
 ```json
 { "status": "error", "response": { "reason": "floor_held", "holder": "alice" } }
 { "status": "error", "response": { "reason": "not_holder" } }
+{ "status": "error", "response": { "reason": "publish_denied" } }
 ```
+
+`publish_denied` answers a member whose token may not send on this topic: it
+cannot take the floor, so it cannot keep the others from talking.
 
 On a `multiplex` topic the floor does not exist — it is not granted to everyone,
 it is never consulted. Both floor events are refused, and no `konet:floor` is
@@ -124,9 +137,9 @@ Phoenix carries binary payloads in their own framing rather than base64 inside
 JSON. At 50 frames a second — 20 ms of Opus — that difference is a third of the
 bandwidth and a JSON parse per frame.
 
-```js
-channel.on('a', (data) => {
-  // data is a Uint8Array
+```ts
+channel.on('a', (data: Uint8Array) => {
+  // one incoming frame
 })
 
 await channel.acquireFloor()
@@ -139,16 +152,17 @@ The event name is yours; short is better, since it travels on every frame.
 
 **In `exclusive` mode, the floor is required.** A binary frame from a client
 that does not hold it is refused with `floor_required`. In `multiplex` mode any
-member may send; frames from several members are relayed independently, none
+member may send, unless its token says otherwise (`publish_denied`, in both
+modes); frames from several members are relayed independently, none
 waits for or replaces another.
 
 **In `multiplex` mode, every frame names its sender.** The server puts the
 sender's user id — the token's `sub` — in front of the data before relaying it,
 and the SDKs split it off and hand it to the handler:
 
-```js
-call.on('a', (data, sender) => {
-  decoders.get(sender).decode(data) // one stream per sender
+```ts
+call.on('a', (data: Uint8Array, sender?: string) => {
+  decoders.get(sender!)?.decode(data) // one stream per sender
 })
 ```
 
@@ -163,13 +177,13 @@ at speaker volume.
 
 **Frames are not acknowledged.** At a media rate a reply per frame would cost
 more than the frames do. Only a refusal comes back — at most one per reason
-(`floor_required`, `rate_limited`) per second per socket, so a client that keeps
-sending after losing the floor is not answered fifty times a second. The SDKs
+(`floor_required`, `publish_denied`, `message_too_large`, `rate_limited`) per second
+per socket, so a client that keeps sending after losing the floor is not answered fifty times a second. The SDKs
 report it as a `binary_error` event on the channel:
 
-```js
+```ts
 channel.on('binary_error', ({ topic, reason }) => {
-  // reason: 'floor_required' | 'rate_limited' — at most once per reason per second
+  // reason: 'floor_required' | 'publish_denied' | 'message_too_large' | 'rate_limited' — at most once per reason per second
 })
 ```
 
@@ -252,8 +266,8 @@ server adds it. `exclusive` frames have no prefix.
 
 | SDK | Mode | Binary | Floor |
 |-----|------|--------|-------|
-| JavaScript | `client.channel(topic, { binaryMode })` | `channel.sendBinary()` / `channel.on(event, (data, sender) => …)` | `acquireFloor()` / `releaseFloor()` |
-| React Native | same, via the JavaScript core | same | same |
+| TypeScript | `client.channel(topic, { binaryMode })` | `channel.sendBinary()` / `channel.on(event, (data, sender) => …)` | `acquireFloor()` / `releaseFloor()` |
+| React Native | same, via the TypeScript core | same | same |
 | Go | `client.Channel(topic, konet.WithBinaryMode(konet.BinaryMultiplex))` | `channel.SendBinary()` / `channel.OnBinary()`, or `channel.OnBinaryFrom()` for the sender | `AcquireFloor()` / `ReleaseFloor()` |
 | Python | `client.channel(topic, binary_mode="multiplex")` | `channel.send_binary()` / `channel.on_binary()`, or `channel.on_binary_from()` for the sender | `acquire_floor()` / `release_floor()` |
 

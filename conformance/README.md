@@ -38,6 +38,19 @@ contract, not about one client's internals:
 | 20 | each multiplex frame names its sender | the server's `sender_size \| sender \| data` prefix, split off by the SDK |
 | 21 | B's refused binary frame is reported to B | the reply to a `b…` ref surfaces as `binary_error {topic, reason: "floor_required"}` |
 | 22 | a third socket joins the multiplex topic | `{reason: "topic_full"}` — `run.sh` sets `KONET_MULTIPLEX_MAX_MEMBERS=2` |
+| 23 | a token with `publish: []` joins the room | the join reply's `{can_publish}`: `false` for it, `true` for A |
+| 24 | it broadcasts | `{reason: "publish_denied"}`, and A receives nothing |
+| 25 | it asks for the floor, then sends a binary frame | both refused with `publish_denied` |
+| 26 | A broadcasts | the listener still receives after its refusals |
+| 27 | B's connection is cut, A sends, B comes back | `konet:history` holds exactly the missed messages, with `recovered: true`; nothing is received twice |
+| 28 | B sends 300 KB | `{reason: "message_too_large"}`, and the connection survives |
+| 29 | B broadcasts `phx_close` | `{reason: "reserved_event"}`, and nobody's channel closes |
+
+Steps 23–26 need `KONET_TOKEN_LISTENER`, which `run.sh` mints; without it they are
+skipped.
+
+Step 27 goes through a small TCP relay inside each scenario, because the cut has
+to be one the SDK did not ask for.
 
 Steps 13 and 15 were covered by no test in any language.
 

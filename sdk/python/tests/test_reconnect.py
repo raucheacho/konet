@@ -59,7 +59,7 @@ class FakeSocket:
         self._incoming.put_nowait(json.dumps(frame))
 
     def reply_ok(self, ref: str, topic: str, response: dict | None = None) -> None:
-        self.deliver([None, ref, topic, "phx_reply",
+        self.deliver(["1", ref, topic, "phx_reply",
                       {"status": "ok", "response": response or {}}])
 
     def joins(self) -> list[list]:
@@ -74,7 +74,7 @@ class FakeTransport:
         self.fail_times = fail_times
         self.attempts = 0
 
-    async def __call__(self, _url: str) -> FakeSocket:
+    async def __call__(self, _url: str, **_options) -> FakeSocket:
         self.attempts += 1
         if self.fail_times > 0:
             self.fail_times -= 1
@@ -308,9 +308,34 @@ def test_default_join_asks_for_no_mode_and_reads_exclusive(monkeypatch):
         channel = await _join(client, transport)
 
         # Unchanged on the wire for every existing push-to-talk client.
-        assert transport.current.joins()[-1][4] == {}
+        assert transport.current.joins()[-1][4] == {"recover": None}
         # The reply carries no mode, as from a server older than it.
         assert channel.binary_mode == "exclusive"
+
+        await client.disconnect()
+
+    run(scenario())
+
+
+def test_can_publish_follows_the_join_reply(monkeypatch):
+    async def scenario():
+        transport = FakeTransport()
+        client = await _client(monkeypatch, transport)
+
+        # A server older than the claim reports nothing: unknown, not refused.
+        old = await _join(client, transport)
+        assert old.can_publish is None
+
+        channel = client.channel("room:news")
+        task = asyncio.create_task(channel.subscribe())
+        await asyncio.sleep(0)
+        join = transport.current.joins()[-1]
+        transport.current.reply_ok(join[1], "room:news", {"can_publish": False})
+        await task
+        assert channel.can_publish is False
+
+        channel._socket_closed()
+        assert channel.can_publish is None
 
         await client.disconnect()
 
@@ -326,7 +351,7 @@ def test_multiplex_is_asked_on_every_join(monkeypatch):
         task = asyncio.create_task(channel.subscribe())
         await asyncio.sleep(0)
         join = transport.current.joins()[-1]
-        assert join[4] == {"binary_mode": "multiplex"}
+        assert join[4] == {"recover": None, "binary_mode": "multiplex"}
         transport.current.reply_ok(join[1], "room:call", {"binary_mode": "multiplex"})
         await task
         assert channel.binary_mode == "multiplex"
@@ -340,7 +365,7 @@ def test_multiplex_is_asked_on_every_join(monkeypatch):
                 break
 
         assert channel.binary_mode is None
-        assert transport.current.joins()[-1][4] == {"binary_mode": "multiplex"}
+        assert transport.current.joins()[-1][4] == {"recover": None, "binary_mode": "multiplex"}
 
         await client.disconnect()
 

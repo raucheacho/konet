@@ -16,7 +16,7 @@ from konet.channel import Channel
 
 
 def _reply(ref: str, response: dict, status: str = "error") -> list:
-    return [None, ref, "room:t", "phx_reply", {"status": status, "response": response}]
+    return ["1", ref, "room:t", "phx_reply", {"status": status, "response": response}]
 
 
 def _channel(ref: str) -> Channel:

@@ -18,10 +18,12 @@ lib/
 │   ├── rate_limiter.ex        quatre budgets
 │   ├── binary_mode.ex         le mode binaire de chaque topic, le plafond multiplex
 │   ├── floor.ex               le droit exclusif d'émettre
-│   ├── history.ex             le tampon de rejeu
+│   ├── broadcast.ex           le seul chemin d'un message JSON vers une salle, les noms réservés
+│   ├── history.ex             le tampon de rejeu, la numérotation des messages
+│   ├── message_size.ex        la taille maximale d'un message
 │   ├── channel_registry.ex    abonnés par salle
-│   ├── presence.ex            `use Phoenix.Presence`, rien d'autre
-│   ├── metrics.ex             connexions, messages, débit
+│   ├── presence.ex            le suivi des membres, les `presence_diff` groupés
+│   ├── metrics.ex             connexions, messages, débit, refus, durées
 │   ├── log_buffer.ex          les 100 derniers événements du Studio
 │   ├── webhooks.ex            livraison HTTP, reprises
 │   └── version.ex             la version, lue dans la spec de l'application
@@ -31,6 +33,7 @@ lib/
     ├── cors.ex                la liste d'origines pour Corsica
     ├── client_ip.ex           l'IP du client, derrière un proxy ou non
     ├── user_socket.ex         la poignée de main WebSocket
+    ├── serializer.ex          la position d'un message sur le fil, les trames trop grosses
     ├── room_channel.ex        tout le protocole des canaux : le cœur
     ├── telemetry.ex           l'émetteur périodique et les métriques déclarées
     ├── controllers/           admin_controller (API HTTP), studio_auth_controller (login)
@@ -68,6 +71,7 @@ Ce que la poignée de main pose sur le socket, et qui s'en sert :
 | `:role` | claim `role`, sinon `"anon"` | métadonnée de présence seulement |
 | `:socket_id` | 16 octets aléatoires, en hex | clé des budgets messages et binaires, `id/1` |
 | `:channels` | claim `channels`, ou `nil` | l'autorisation au join |
+| `:publish` | `Map.fetch` du claim `publish` : `:error` s'il est absent, `{:ok, valeur}` sinon | le droit de diffuser, calculé au join |
 
 `Metrics.connection_opened(self())` est appelé ici : `Metrics` surveille le
 processus du socket et décompte à sa mort (voir section 10).
@@ -119,13 +123,28 @@ cohérents.
    `topic_full`.
 
 Ensuite seulement : `ChannelRegistry.channel_joined/1`, webhook
-`member_joined`, log `join`, et la réponse `{binary_mode}`. La présence et
+`member_joined`, log `join`, et la réponse
+`{binary_mode, can_publish, replay}`. La présence et
 l'historique partent dans `handle_info({:after_join, …})`, après la réponse :
 sinon le client recevrait un `presence_diff` le concernant avant de savoir qu'il
 est entré.
 
 **Piège.** `BinaryMode.claim` passe en dernier : un join refusé plus tôt
 n'enregistre aucun membre. Si l'on ajoute un contrôle, le mettre avant.
+
+### Le droit de diffuser
+
+`can_publish?/2` lit le claim `publish` avec les motifs de `channels` : absent,
+tout membre diffuse ; une liste, seulement ses topics ; toute autre valeur
+(`null` compris), personne. D'où le `Map.fetch` du socket, qui distingue
+« absent » de `null`. Le résultat est posé une fois au join dans `:can_publish` :
+le chemin binaire ne lit qu'un assign.
+
+Deux clauses de `handle_in`, **placées avant toutes celles qui émettent**,
+refusent `broadcast`, `konet:floor_acquire` et les trames binaires par
+`publish_denied`. Chaque tentative passe d'abord par le budget du socket
+(`check_message` ou `check_binary`), sinon insister serait gratuit. Un nouvel
+événement qui émet doit être ajouté à ces clauses.
 
 ### Les événements reçus
 
@@ -141,8 +160,13 @@ n'enregistre aucun membre. Si l'on ajoute un contrôle, le mettre avant.
 inconnu ou un `broadcast` mal formé levait `FunctionClauseError`, qui tuait le
 processus du canal et coupait la connexion du client. Elle répond
 `unsupported_event`, écrit `unhandled_in` dans les logs et garde le canal
-vivant. `unsupported_reason/1` ignore son argument : c'est une place laissée
-pour des motifs plus fins.
+vivant. Un `broadcast` dont `event` n'est pas une chaîne ou `payload` pas un objet
+y arrive aussi : il faisait lever Phoenix, donc tombait le canal.
+
+**Refuser** passe toujours par les mêmes fonctions, qui comptent le refus dans
+`Metrics` : `refuse/3` (message) et `refuse_binary/2` (trame) facturent d'abord le
+budget du socket ; `reply_refused/3` et `drop_binary/2` répondent sans facturer,
+pour un refus constaté après le budget.
 
 ### La sortie : `terminate/2`
 
@@ -157,7 +181,22 @@ socket (voir section 10).
 
 ## 4. La présence
 
-`Konet.Presence` ne fait que `use Phoenix.Presence`. Les métadonnées sont fixées
+`Konet.Presence` s'appuie sur `Phoenix.Tracker`, pas sur `Phoenix.Presence`, qui
+annonce chaque arrivée à part : 1 000 personnes entrant ensemble dans une salle
+faisaient un million de trames, et jusqu'à 5,5 s de retard pour ses messages. Ici,
+`handle_diff` accumule, et une minuterie de 50 ms envoie **un** `presence_diff` par
+salle, au même format. Un membre venu et reparti dans la même fenêtre reste dans les
+deux listes : quelqu'un entré entre-temps l'a dans sa liste et doit recevoir le départ.
+
+Pour lire les membres d'une salle : **`Konet.Presence.members/1`, jamais
+`Phoenix.Tracker.list/2`**, qui demande son état au suivi, qui répond par une copie de
+l'état de *toutes* les salles : 2 Mo par join avec 5 000 connectés, gardés 15 s, soit
+9,4 Go mesurés à l'arrivée de 5 000 clients, contre 0,5 Go en lisant la table. La
+fonction utilisée, `Shard.dirty_list/2`, n'est pas documentée par Phoenix ;
+`presence_test.exs` la compare à `list/2`. La liste envoyée, le canal hiberne pour la
+libérer.
+
+Les métadonnées sont fixées
 par le serveur : `online_at` (secondes), `room`, `role`. Un client ne peut rien
 y ajouter : c'est voulu, et l'exemple live-room montre le contournement
 (l'identité voyage dans les payloads). Deux connexions du même `sub` sont une
@@ -168,12 +207,16 @@ seule entrée à deux métas.
 `handle_in("broadcast", %{"event" => e, "payload" => p})` :
 
 1. `RateLimiter.check_message(socket_id)` ; au-delà, répond `rate_limited`.
-2. `Metrics.message_sent()` : **un** message par broadcast, pas un par
-   destinataire. Le débit du Studio est un débit entrant.
-3. `History.record(room_id, e, p)` si l'historique est actif.
+2. Compté **une** fois par broadcast, pas une par destinataire : le débit du
+   Studio est un débit entrant.
+3. Nom réservé : `{:error, %{reason: "reserved_event"}}`. Un SDK ne distingue pas le
+   `phx_close` d'un membre de celui du serveur. `Broadcast.check_event/1` est la liste
+   unique, appelée aussi par l'API HTTP et le Studio. **Un nouvel événement émis par
+   le serveur ou inventé par un SDK commence par `konet:`**, ou s'y ajoute.
 4. Log `broadcast`, sauf si `KONET_LOG_BROADCASTS=false`.
-5. `broadcast!(socket, e, p)` : **renvoyé aussi à l'émetteur**, comme tout
-   broadcast Phoenix.
+5. `Konet.Broadcast.publish(room_id, e, p)`, aussi appelé par l'API HTTP et le
+   Studio : compte, range dans l'historique s'il est actif, diffuse. **Renvoyé
+   aussi à l'émetteur**, comme tout broadcast Phoenix.
 6. `{:noreply, …}` : un broadcast accepté n'a **pas** de réponse. Les SDK sont
    tous construits là-dessus (voir [SDK.md](SDK.md)).
 
@@ -182,15 +225,46 @@ seule entrée à deux métas.
 charge il devient le point de sérialisation de tout le serveur ; c'est pour ça
 que `KONET_LOG_BROADCASTS` existe.
 
-**`Konet.History`** n'est pas un stockage : une ligne par salle,
-`{room_id, entrées, écrit_à}`, les N dernières entrées
-`%{event, payload, timestamp}`. Écrite par les broadcasts des clients, par
-`POST /api/broadcast` et par le Studio, au travers d'un `cast` (l'écriture est
-sérialisée). Lue une fois au join, poussée en un seul `konet:history`, du plus
-ancien au plus récent. Un balayage par minute supprime les salles dont la
-dernière écriture a plus de `KONET_HISTORY_TTL` secondes. L'éviction est **par
-âge, pas par occupation** : survivre au départ du dernier membre est tout
-l'intérêt du tampon. Les trames binaires n'y entrent jamais.
+**`Konet.History`** n'est pas un stockage : une ligne ETS par salle, avec les N dernières entrées `%{event, payload, timestamp}` numérotées. Les messages
+expirent `KONET_HISTORY_TTL` secondes après le dernier, **par âge, pas par
+occupation** : survivre au départ du dernier membre est tout l'intérêt du tampon.
+Les trames binaires n'y entrent jamais.
+
+### La reprise après une coupure
+
+Le contrat (position dans `ref`, `recover` au join, `recovered`) est sur
+[`reference.mdx`](../docs/pages/reference.mdx#websocket). La mécanique :
+
+- **Le processus qui numérote diffuse.** Un client qui recevrait 6 avant 5
+  reprendrait après 6 et ne saurait jamais que 5 existe. `History.record/4` est donc
+  un `call` qui numérote, range, puis diffuse. Un seul processus serait le goulot du
+  serveur : les salles sont réparties par un `PartitionSupervisor`, une partition par
+  cœur. Historique éteint, rien de tout cela : le canal diffuse lui-même.
+- **L'époque** (le début de la position) est tirée à la création de la ligne. Après
+  un redémarrage, une vieille position est reconnue comme inconnue au lieu d'être
+  comparée à des numéros repartis de zéro.
+- **La ligne survit à ses messages** tant que la salle a des membres, et un TTL de
+  plus : revenir dans une salle calme doit donner « rien manqué », pas « position
+  inconnue ».
+- **Le rejeu et le direct se croisent** : le canal est abonné avant de lire
+  l'historique. Un message peut arriver par les deux chemins ; c'est le SDK qui
+  retient le direct jusqu'au rejeu et écarte les doublons.
+- La position vient du client : tout ce qui n'est pas lisible vaut « inconnue ».
+
+### Une trame en un seul morceau
+
+Phoenix laisse le JSON en liste de fragments, et envoyer une liste à un processus la
+copie, donc une fois par membre. `KonetWeb.Serializer` l'assemble en un binaire, que
+tous partagent : mémoire de l'arrivée de 1 000 membres divisée par 2,6, latence
+médiane du scénario `game` par 2.
+
+### La taille d'un message
+
+`KonetWeb.Serializer` voit la trame brute. Au-delà de `KONET_MAX_MESSAGE_BYTES`, il
+garde de quoi répondre (`topic`, `ref`) et la renomme `konet:oversized`, que le canal
+refuse par `message_too_large`. Pour répondre il a fallu lire la trame : au-delà de
+quatre fois la limite, c'est Bandit qui ferme la connexion (`max_frame_size`, dans
+`runtime.exs`). L'API HTTP répond `413`.
 
 ## 6. Le binaire et le floor
 
@@ -404,14 +478,19 @@ binaire. Le débit est la différence de deux lectures, une fois par seconde.
 | Sortie | Contenu | Accès |
 |---|---|---|
 | `GET /api/health` | statut, version, connexions, uptime | public, sert au healthcheck de l'image |
-| `GET /api/metrics` | connexions, total, débit, uptime, nombre de salles, en JSON | service key |
-| `GET /metrics` | les mêmes, au format Prometheus, écrits à la main | service key |
+| `GET /api/metrics` | connexions, total, débit, refus, mémoire, uptime, nombre de salles, en JSON | service key |
+| `GET /metrics` | les mêmes, plus les refus par motif, les durées et la file d'attente, au format Prometheus, écrits à la main | service key |
 | télémétrie `[:konet, :server]` | connexions, salles, total, débit, toutes les 10 s | dans le nœud |
 
 `KonetWeb.Telemetry.metrics/0` déclare des métriques, mais **aucun reporter
 n'est attaché** : brancher `TelemetryMetricsPrometheus` ou la console est la
-seule étape restante. Rien ne mesure la latence de bout en bout, la mémoire par
-salle ni le volume sortant.
+seule étape restante.
+
+**Les durées** viennent de l'événement `[:phoenix, :channel_handled_in]` que Phoenix
+émet après chaque message, en histogramme (les mêmes compteurs ETS). Elles couvrent
+le travail du canal, diffusion comprise, pas le réseau ni l'attente avant lui : la
+latence de bout en bout se mesure avec [`loadtest/`](../loadtest/README.md). Rien ne
+mesure la mémoire par salle ni le volume sortant.
 
 **Piège.** `/metrics` exige la service key, alors que la plupart des
 installations Prometheus supposent un `/metrics` ouvert : configurer

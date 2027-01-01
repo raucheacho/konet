@@ -1,10 +1,15 @@
+---
+description: "How the Konet server works: an Elixir/Phoenix realtime server in one Docker image, with JWT auth, presence, a dashboard and no database."
+---
+
 # Server
 
 The Konet Server is an Elixir/Phoenix application packaged as a Docker image. It exposes WebSocket endpoints, handles JWT authentication, tracks presence, and serves the Studio dashboard.
 
 It has no database: every piece of state — presence, channel counts, floors,
 history, Studio logs — lives in memory and is gone after a restart. It runs as a
-single node; two instances behind a load balancer would not share any of it.
+single node; two instances behind a load balancer would not share any of it. What
+one node holds is measured in [Capacity](/server/capacity).
 
 ## Architecture
 

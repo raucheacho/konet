@@ -1,8 +1,13 @@
-import { Cards, Card } from 'nextra/components'
+---
+description: "Official Konet SDKs for TypeScript, JavaScript, React Native, Go and Python: connect, join a channel, send and receive realtime events."
+---
+
+import { Cards } from 'nextra/components'
+import { LinkCard } from '@/components/link-card'
 
 # SDKs
 
-Konet provides first-party SDKs for Go, JavaScript/TypeScript, React Native and
+Konet provides first-party SDKs for TypeScript/JavaScript, React Native, Go and
 Python.
 
 All SDKs share the same mental model:
@@ -15,26 +20,26 @@ All SDKs share the same mental model:
 ## Installation
 
 <Cards>
-  <Card title="JavaScript" href="/sdks/javascript">
+  <LinkCard title="TypeScript / JavaScript" href="/sdks/javascript">
     <code>npm install @raucheacho/konet-js</code>
-  </Card>
-  <Card title="React Native" href="/sdks/react-native">
+  </LinkCard>
+  <LinkCard title="React Native" href="/sdks/react-native">
     <code>npm install @raucheacho/konet-rn</code>
-  </Card>
-  <Card title="Go" href="/sdks/go">
+  </LinkCard>
+  <LinkCard title="Go" href="/sdks/go">
     <code>go get github.com/raucheacho/konet/sdk/go</code>
-  </Card>
-  <Card title="Python" href="/sdks/python">
+  </LinkCard>
+  <LinkCard title="Python" href="/sdks/python">
     <code>pip install konet</code>
-  </Card>
+  </LinkCard>
 </Cards>
 
-React Native is a thin layer over the JavaScript core — same API, plus
+React Native is a thin layer over the TypeScript core — same API, plus
 `AppState` wiring. It is listed separately below only where it differs.
 
 ## Common Interface
 
-| Operation | JavaScript | Go | Python |
+| Operation | TypeScript | Go | Python |
 |-----------|------------|----|--------|
 | Connect | `createClient(url, opts)` | `konet.New(url, token)` + `client.Connect(ctx)` | `KonetClient(url, token=...)` + `await client.connect()` |
 | Channel | `client.channel("room:lobby")` | `client.Channel("room:lobby")` | `client.channel("room:lobby")` |
@@ -46,15 +51,17 @@ React Native is a thin layer over the JavaScript core — same API, plus
 
 ## Feature Support
 
-| Feature | JavaScript | React Native | Go | Python |
+| Feature | TypeScript | React Native | Go | Python |
 |---------|:---:|:---:|:---:|:---:|
 | Channels & broadcast | Yes | Yes | Yes | Yes |
 | Auto-reconnect & re-join | Yes | Yes | Yes | Yes |
 | Connection status callback | `onStatus` | `onStatus` | `OnStatus` | `on_status` |
 | [Presence helper](/reference/presence) | Yes | Yes | raw events | raw events |
 | [History replay](/reference/channels#history-replay) | Yes | Yes | Yes | Yes |
+| [Recovery after a cut](/reference/channels#recovering-from-a-lost-connection) | Yes | Yes | Yes | Yes |
 | [Binary frames](/reference/binary) | Yes | Yes | Yes | Yes |
 | [Floor control](/reference/binary#floor-control) | Yes | Yes | Yes | Yes |
+| [Right to send](/reference/authentication#listen-only-tokens) | `canPublish` | `canPublish` | `CanPublish()` | `can_publish` |
 | Refused `send()` reported | `send_error` | `send_error` | `send_error` | `send_error` |
 | Floor refusal names the holder | `KonetRequestError` | `KonetRequestError` | `*konet.RequestError` | `KonetRequestError` |
 | Lifecycle recovery | `checkConnection()` | automatic | — | — |
@@ -64,4 +71,4 @@ own handler instead of merging them for you — see
 [Presence](/reference/presence).
 
 Every package is released together from one tag, with the same version number:
-install the JavaScript and React Native packages at the same version.
+install the TypeScript and React Native packages at the same version.

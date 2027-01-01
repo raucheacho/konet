@@ -1,4 +1,5 @@
 import { Channel, ChannelOptions } from "./channel.js";
+import type { UntypedEvents } from "./events.js";
 import { BROADCAST, decodeServerFrame, encodePush, PUSH } from "./binary.js";
 
 export interface KonetClientOptions {
@@ -54,7 +55,7 @@ export class KonetClient {
   private opts: Required<KonetClientOptions>;
   private ws: WebSocket | null = null;
   private state: ConnectionState = "disconnected";
-  private channels: Map<string, Channel> = new Map();
+  private channels: Map<string, Channel<any>> = new Map();
   private refCounter = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatDeadline: ReturnType<typeof setTimeout> | null = null;
@@ -126,8 +127,18 @@ export class KonetClient {
    * The channel for `topic`, created on first use. `options` only apply then:
    * a second call returns the same channel, and throws if it asks for a
    * different binary mode rather than silently ignoring it.
+   *
+   * Declare the channel's own events to have them typed and checked:
+   *
+   * @example
+   * type Lobby = { message: { text: string }; voice: Uint8Array };
+   * const lobby = client.channel<Lobby>("room:lobby");
+   * lobby.on("message", ({ text }) => console.log(text));
    */
-  channel(topic: string, options: ChannelOptions = {}): Channel {
+  channel<Events extends object = UntypedEvents>(
+    topic: string,
+    options: ChannelOptions = {}
+  ): Channel<Events> {
     const existing = this.channels.get(topic);
     if (existing) {
       if (options.binaryMode && options.binaryMode !== (existing.requestedMode ?? "exclusive")) {
@@ -138,7 +149,7 @@ export class KonetClient {
       return existing;
     }
 
-    const ch = new Channel(
+    const ch = new Channel<Events>(
       topic,
       (msg) =>
         this.sendFrame([msg.joinRef, msg.ref, msg.topic, msg.event, msg.payload]),

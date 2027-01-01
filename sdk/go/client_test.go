@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,12 @@ type fakeServer struct {
 	// joinModes is the binary_mode each join asked for, "" when it asked for
 	// none, in the same order as joins.
 	joinModes []string
+
+	// canPublish is reported in join replies when set; a server older than the
+	// "publish" claim leaves it out.
+	canPublish *bool
+	// presence, when set, is pushed as the presence_state after each join.
+	presence map[string]interface{}
 
 	// dropFirstJoin closes the connection right after answering the first join
 	// it ever sees, simulating a network drop mid-session.
@@ -120,7 +127,13 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			if payload.BinaryMode != "" {
 				response["binary_mode"] = payload.BinaryMode
 			}
+			if f.canPublish != nil {
+				response["can_publish"] = *f.canPublish
+			}
 			f.replyWith(ctx, conn, *ref, *topic, response)
+			if f.presence != nil {
+				f.push(ctx, conn, *ref, *topic, "presence_state", f.presence)
+			}
 			if drop {
 				conn.Close(websocket.StatusAbnormalClosure, "network drop")
 				return
@@ -133,8 +146,19 @@ func (f *fakeServer) reply(ctx context.Context, conn *websocket.Conn, ref, topic
 	f.replyWith(ctx, conn, ref, topic, map[string]interface{}{})
 }
 
+// push sends a server push, which like every push names the join it belongs to.
+func (f *fakeServer) push(ctx context.Context, conn *websocket.Conn, joinRef, topic, event string, payload interface{}) {
+	frame, _ := json.Marshal([]interface{}{joinRef, nil, topic, event, payload})
+	conn.Write(ctx, websocket.MessageText, frame)
+}
+
 func (f *fakeServer) replyWith(ctx context.Context, conn *websocket.Conn, ref, topic string, response map[string]interface{}) {
-	frame := []interface{}{nil, ref, topic, "phx_reply",
+	// On a channel, Phoenix's replies name the join they belong to.
+	var joinRef *string
+	if topic != "phoenix" {
+		joinRef = strPtr("1")
+	}
+	frame := []interface{}{joinRef, ref, topic, "phx_reply",
 		map[string]interface{}{"status": "ok", "response": response}}
 	payload, _ := json.Marshal(frame)
 	conn.Write(ctx, websocket.MessageText, payload)
@@ -474,6 +498,45 @@ func TestDefaultJoinAsksForNoModeAndReadsExclusive(t *testing.T) {
 	}
 }
 
+func TestCanPublishFollowsTheJoinReply(t *testing.T) {
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		reported       *bool
+		allowed, known bool
+	}{
+		"older server": {nil, false, false},
+		"listener":     {&no, false, true},
+		"sender":       {&yes, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newFakeServer(t)
+			server.canPublish = tc.reported
+			ctx := context.Background()
+			client := New(server.wsURL(), "tok", testOptions())
+			if err := client.Connect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer client.Disconnect()
+
+			ch := client.Channel("room:news")
+			if _, known := ch.CanPublish(); known {
+				t.Fatal("known before the join")
+			}
+			if err := ch.Subscribe(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if allowed, known := ch.CanPublish(); allowed != tc.allowed || known != tc.known {
+				t.Fatalf("CanPublish() = %v, %v, want %v, %v", allowed, known, tc.allowed, tc.known)
+			}
+
+			ch.socketClosed()
+			if _, known := ch.CanPublish(); known {
+				t.Fatal("still known after the socket closed")
+			}
+		})
+	}
+}
+
 func TestMultiplexIsAskedOnEveryJoin(t *testing.T) {
 	server := newFakeServer(t)
 	server.dropFirstJoin = true
@@ -658,7 +721,7 @@ func TestStatusReportsEachStepIncludingGivingUp(t *testing.T) {
 // ── Binary refusals ────────────────────────────────────────────────────────
 
 func refusal(ref, reason string) phxFrame {
-	return phxFrame{Ref: &ref, Topic: "room:t", Event: "phx_reply",
+	return phxFrame{JoinRef: strPtr("1"), Ref: &ref, Topic: "room:t", Event: "phx_reply",
 		Payload: map[string]interface{}{"status": "error", "response": map[string]interface{}{"reason": reason}}}
 }
 
@@ -783,7 +846,7 @@ func TestFloorRefusalIsARequestError(t *testing.T) {
 			defer ch.mu.RUnlock()
 			return ch.replies["9"] != nil
 		})
-		ch.receive(phxFrame{Ref: strPtr("9"), Topic: "room:t", Event: "phx_reply",
+		ch.receive(phxFrame{JoinRef: strPtr("1"), Ref: strPtr("9"), Topic: "room:t", Event: "phx_reply",
 			Payload: map[string]interface{}{"status": "error",
 				"response": map[string]interface{}{"reason": "floor_held", "holder": "alice"}}})
 	}()
@@ -858,5 +921,148 @@ func TestDisconnectEndsTheConnectionEvenWithALiveContext(t *testing.T) {
 	})
 	if client.Connected() {
 		t.Fatal("still connected after Disconnect")
+	}
+}
+
+// The websocket library closes a connection on a message over 32 KB, which the
+// presence list of a room with a few hundred members is: such a room could not
+// be joined at all.
+func TestReceivesAMessageLargerThanTheLibraryDefault(t *testing.T) {
+	server := newFakeServer(t)
+	server.presence = map[string]interface{}{"filler": strings.Repeat("x", 100_000)}
+	client := New(server.wsURL(), "tok", testOptions())
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Disconnect()
+
+	ch := client.Channel("room:crowd")
+	got := make(chan interface{}, 1)
+	ch.On("presence_state", func(p interface{}) { got <- p })
+	if err := ch.Subscribe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the presence list never arrived")
+	}
+}
+
+// ── Recovery ───────────────────────────────────────────────────────────────
+
+// historyChannel is a channel whose server answers every join with the next of
+// replays, after the live frames meant to beat it.
+type historyChannel struct {
+	*Channel
+	mu    sync.Mutex
+	asked []interface{}
+	got   []string
+}
+
+func newHistoryChannel(live []phxFrame, replays ...map[string]interface{}) *historyChannel {
+	h := &historyChannel{}
+	h.Channel = newChannel("room:t", func(f phxFrame) error {
+		h.mu.Lock()
+		n := len(h.asked)
+		h.asked = append(h.asked, f.Payload.(map[string]interface{})["recover"])
+		h.mu.Unlock()
+
+		h.receive(phxFrame{JoinRef: f.Ref, Ref: f.Ref, Topic: "room:t", Event: "phx_reply",
+			Payload: map[string]interface{}{"status": "ok", "response": map[string]interface{}{"replay": true}}})
+		if n > 0 {
+			for _, frame := range live {
+				h.receive(frame)
+			}
+		}
+		h.receive(phxFrame{JoinRef: f.Ref, Topic: "room:t", Event: "konet:history", Payload: replays[n]})
+		return nil
+	}, nil, func() string { return "1" })
+
+	record := func(what string) {
+		h.mu.Lock()
+		h.got = append(h.got, what)
+		h.mu.Unlock()
+	}
+	h.On("m", func(p interface{}) { record(fmt.Sprint(p)) })
+	h.On("konet:history", func(p interface{}) {
+		replay := p.(map[string]interface{})
+		record(fmt.Sprintf("history:%d:%v", len(replay["messages"].([]interface{})), replay["recovered"]))
+	})
+	return h
+}
+
+func (h *historyChannel) join(t *testing.T) {
+	t.Helper()
+	if err := h.Subscribe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// received waits for n deliveries, leaves time for one too many, and returns
+// them sorted: Go handlers each run in their own goroutine.
+func (h *historyChannel) received(t *testing.T, n int) string {
+	t.Helper()
+	waitFor(t, "the deliveries", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.got) >= n
+	})
+	time.Sleep(20 * time.Millisecond)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sort.Strings(h.got)
+	return strings.Join(h.got, " ")
+}
+
+func replayOf(position string, recovered bool, messages ...interface{}) map[string]interface{} {
+	return map[string]interface{}{
+		"messages": append([]interface{}{}, messages...), "position": position, "recovered": recovered}
+}
+
+func kept(position, payload string) phxFrame {
+	return phxFrame{Ref: &position, Topic: "room:t", Event: "m", Payload: payload}
+}
+
+func TestReconnectResumesAfterTheLastMessage(t *testing.T) {
+	// e:3 and e:4 are received live before the replay, which contains e:3.
+	h := newHistoryChannel([]phxFrame{kept("e:3", "three"), kept("e:4", "four")},
+		replayOf("e:1", false, "one"), replayOf("e:3", true, "two-b", "three"), replayOf("e:4", true))
+	h.join(t)
+	h.receive(kept("e:2", "two"))
+	h.socketClosed()
+	h.join(t)
+
+	if got := h.received(t, 4); got != "four history:1:false history:2:true two" {
+		t.Fatalf("received %q", got)
+	}
+	h.socketClosed()
+	h.join(t)
+	if got := fmt.Sprint(h.asked); got != "[<nil> e:2 e:4]" {
+		t.Fatalf("asked to recover from %s", got)
+	}
+}
+
+func TestReplayIsSilentWhenNothingWasMissedAndSpeaksWhenSomethingWasLost(t *testing.T) {
+	h := newHistoryChannel(nil, replayOf("e:5", false), replayOf("e:5", true), replayOf("f:0", false))
+	h.join(t)
+	h.socketClosed()
+	h.join(t)
+	h.socketClosed()
+	h.join(t)
+	if got := h.received(t, 1); got != "history:0:false" {
+		t.Fatalf("received %q", got)
+	}
+}
+
+func TestUnsubscribeForgetsThePosition(t *testing.T) {
+	h := newHistoryChannel(nil, replayOf("e:5", false), nil, replayOf("e:5", false))
+	h.join(t)
+	if err := h.Unsubscribe(); err != nil { // the fake counts the leave as a join
+		t.Fatal(err)
+	}
+	h.join(t)
+	if got := h.asked[len(h.asked)-1]; got != nil {
+		t.Fatalf("asked to recover from %v", got)
 	}
 }

@@ -1,3 +1,7 @@
+---
+description: "Konet Python SDK: an async WebSocket client for Python 3.10+ to join channels and exchange realtime events."
+---
+
 # Python SDK
 
 Async-first client for Python 3.10+.
@@ -76,12 +80,43 @@ raises.
 channel.on("send_error", lambda e: print("dropped", e["event"], e["reason"]))
 ```
 
+## Recovery After a Cut
+
+When the server keeps [history](/reference/channels#history-replay), a client that
+reconnects receives what it missed, through the same event as a late joiner:
+
+```python
+def on_history(replay):
+    if not replay["recovered"]:
+        feed.clear()
+    feed.extend(replay["messages"])
+
+channel.on("konet:history", on_history)
+```
+
+See [Recovering From a Lost Connection](/reference/channels#recovering-from-a-lost-connection).
+
 ## Testing
 
 ```bash
 pip install pytest pytest-asyncio
 pytest
 ```
+
+## Listen-Only Channels
+
+A token may allow a client to listen to a room without sending in it — see
+[Listen-Only Tokens](/reference/authentication#listen-only-tokens).
+`channel.can_publish` says so once joined:
+
+```python
+if channel.can_publish is False:
+    print("listening only")
+```
+
+It is `None` when unknown: before the join, while disconnected, or with a server
+older than 0.8.0, which lets every member send. Sending anyway is refused with
+`publish_denied`.
 
 ## Binary Frames & Floor Control
 
@@ -119,11 +154,11 @@ raises too.
 `send_binary` copies its argument, so a caller may reuse one buffer for every
 frame.
 
-A refused frame — no floor, or over the rate limit — is reported on the channel,
+A refused frame — no floor, no right to send, or over the rate limit — is reported on the channel,
 at most once per reason per second:
 
 ```python
-channel.on("binary_error", lambda error: print(error["reason"]))  # "floor_required" | "rate_limited"
+channel.on("binary_error", lambda error: print(error["reason"]))  # "floor_required" | "publish_denied" | "message_too_large" | "rate_limited"
 ```
 
 For a call, where both sides send at once, join in multiplex mode: there is no

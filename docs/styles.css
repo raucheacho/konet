@@ -30,11 +30,11 @@ html.dark {
   --konet-bg: #0a0a0f;
   --konet-surface: #111118;
   --konet-border: #1e1e2e;
-  --konet-accent: #7c6af7;
+  --konet-accent: #9183fa;
   --konet-accent2: #4ade80;
   --konet-accent3: #fb923c;
   --konet-text: #e2e2f0;
-  --konet-muted: #6b6b8a;
+  --konet-muted: #9a9ab5;
   --konet-red: #f87171;
   --konet-blue: #38bdf8;
   --konet-code-bg: #0d0d16;
@@ -43,6 +43,19 @@ html.dark {
   --konet-accent-softer: rgba(124, 106, 247, 0.04);
   --konet-accent-active: rgba(124, 106, 247, 0.12);
   --konet-accent-hover-border: rgba(124, 106, 247, 0.4);
+}
+
+/* Keyboard focus. The theme draws a 4px saturated ring outside the element,
+   which the sidebar clips on one side. Ours is thin and drawn inside. */
+:is(a, button, summary, input, [tabindex]):focus-visible {
+  box-shadow: none !important;
+  outline: 1px solid var(--konet-accent) !important;
+  outline-offset: -1px;
+}
+
+.nextra-sidebar-container :is(a, button):focus-visible {
+  color: var(--konet-text) !important;
+  background: var(--konet-accent-soft) !important;
 }
 
 .konet-logo {
@@ -62,6 +75,11 @@ html.dark .konet-logo {
   -webkit-text-fill-color: transparent;
 }
 
+/* The translucent nav lets <html> show through, and the theme paints it #111. */
+html {
+  background: var(--konet-bg) !important;
+}
+
 body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   background: var(--konet-bg) !important;
@@ -74,12 +92,23 @@ body {
   border-bottom: 1px solid var(--konet-border) !important;
 }
 
-.nextra-nav-container-blur {
+.nextra-nav-container .nextra-nav-container-blur.nextra-nav-container-blur {
   background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* The theme paints its sticky footers (theme switch, "Edit this page") and
+   their fade with its own #111 / white. On our page colour they show up as
+   boxes, so they take the page colour too. */
+.nextra-sidebar-container > [data-toggle-animation],
+.nextra-toc .nx-sticky.nx-bottom-0 {
+  background: var(--konet-bg) !important;
+  border-color: var(--konet-border) !important;
+  box-shadow: 0 -12px 16px var(--konet-bg) !important;
 }
 
 .nextra-sidebar-container {
-  background: var(--konet-surface) !important;
+  background: var(--konet-bg) !important;
   border-right: 1px solid var(--konet-border) !important;
 }
 
@@ -121,13 +150,6 @@ article a:hover {
   text-decoration: underline;
 }
 
-/* Cards carry their own border and hover state from the theme; leaving the
-   link colour to them keeps the title from turning accent-on-accent. */
-article .nextra-card,
-article .nextra-card:hover {
-  color: inherit !important;
-}
-
 code,
 kbd,
 pre {
@@ -162,7 +184,22 @@ pre {
   opacity: 0.9;
 }
 
-table {
+/* theme.config.tsx wraps each table in .table-scroll: the table fills the
+   column, and a wide one scrolls inside its wrapper, never the page. */
+.table-scroll {
+  margin-top: 1.5rem;
+  overflow-x: auto;
+}
+
+.table-scroll > table {
+  display: table !important;
+  width: 100%;
+  margin-top: 0 !important;
+}
+
+table,
+tr,
+th {
   border-color: var(--konet-border) !important;
 }
 
@@ -171,6 +208,7 @@ th {
   color: var(--konet-muted) !important;
   font-family: 'JetBrains Mono', monospace !important;
   font-size: 0.75rem !important;
+  text-align: left;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
@@ -235,27 +273,37 @@ tr:hover td {
   border: 1px solid color-mix(in srgb, var(--konet-accent3) 25%, transparent);
 }
 
-/* Cards */
-.card {
+/* Link cards (components/link-card.tsx) */
+article .link-card {
+  display: block;
   background: var(--konet-surface);
   border: 1px solid var(--konet-border);
-  border-radius: 12px;
-  padding: 1.25rem;
-  transition: border-color 0.2s, transform 0.2s;
+  border-radius: 10px;
+  padding: 1rem;
+  color: var(--konet-text) !important;
+  text-decoration: none;
+  transition: border-color 0.2s, background 0.2s;
 }
 
-.card:hover {
+article .link-card:hover {
   border-color: var(--konet-accent-hover-border);
-  transform: translateY(-2px);
+  background: var(--konet-accent-soft);
+  text-decoration: none;
 }
 
-.card h3 {
-  margin-top: 0;
-  font-size: 1rem;
+.link-card-title {
+  font-weight: 600;
 }
 
-.card p {
-  margin-bottom: 0;
+.link-card-body {
+  margin-top: 0.25rem;
   color: var(--konet-muted);
   font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.link-card-body p {
+  margin: 0;
+  line-height: inherit;
 }

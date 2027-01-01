@@ -37,6 +37,8 @@ services:
       # Binary frames get their own budget: 20 ms audio is 50 frames/s on its
       # own and would otherwise starve a talker's other events.
       KONET_RATE_LIMIT_BINARY: "${KONET_RATE_LIMIT_BINARY:-120}"
+      # Largest message, JSON or binary, in bytes.
+      KONET_MAX_MESSAGE_BYTES: "${KONET_MAX_MESSAGE_BYTES:-262144}"
       KONET_FLOOR_MAX_HOLD_MS: "${KONET_FLOOR_MAX_HOLD_MS:-30000}"
       # Members of one multiplex topic (all of them may send; the fan-out grows
       # with the square of the count). 0 removes the ceiling.

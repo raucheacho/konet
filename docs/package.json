@@ -5,7 +5,7 @@
   "comment": "Next 14's build workers break under the Bun runtime (they fail to resolve ./chunks/vendor-chunks/*), so the scripts pin node explicitly. Bun is still fine for `bun install` — bun.lock is the committed lockfile.",
   "scripts": {
     "dev": "node node_modules/next/dist/bin/next dev",
-    "build": "rm -rf .next out && node node_modules/next/dist/bin/next build",
+    "build": "rm -rf .next out && node node_modules/next/dist/bin/next build && node scripts/sitemap.mjs",
     "start": "node node_modules/next/dist/bin/next start"
   },
   "dependencies": {

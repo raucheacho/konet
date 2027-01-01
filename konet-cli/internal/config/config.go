@@ -78,6 +78,8 @@ type LimitsConfig struct {
 	MessagesPerSecond    int `toml:"messages_per_second"`
 	ConnectionsPerMinute int `toml:"connections_per_minute"`
 	BinaryPerSecond      int `toml:"binary_per_second"`
+	// MaxMessageBytes is the largest message, JSON or binary, a member may send.
+	MaxMessageBytes int `toml:"max_message_bytes,omitempty"`
 	// LoginsPerMinute bounds Studio sign-in attempts per IP.
 	LoginsPerMinute int `toml:"logins_per_minute,omitempty"`
 	// FloorMaxHoldMs is how long a floor may be held before the server frees it.
@@ -207,6 +209,7 @@ func (c *Config) ServerEnv() []string {
 	env = appendIfSet(env, "KONET_RATE_LIMIT", c.Limits.MessagesPerSecond)
 	env = appendIfSet(env, "KONET_CONN_RATE_LIMIT", c.Limits.ConnectionsPerMinute)
 	env = appendIfSet(env, "KONET_RATE_LIMIT_BINARY", c.Limits.BinaryPerSecond)
+	env = appendIfSet(env, "KONET_MAX_MESSAGE_BYTES", c.Limits.MaxMessageBytes)
 	env = appendIfSet(env, "KONET_HISTORY_TTL", c.History.TTLSeconds)
 	env = appendIfSet(env, "KONET_LOGIN_RATE_LIMIT", c.Limits.LoginsPerMinute)
 	env = appendIfSet(env, "KONET_FLOOR_MAX_HOLD_MS", c.Limits.FloorMaxHoldMs)

@@ -8,12 +8,12 @@ Konet is a lightweight, self-hosted alternative to managed realtime services. It
 
 - **Channels** — pub/sub over WebSockets with room scoping  
 - **Presence** — track who is online, with metadata  
-- **Broadcast** — low-latency ephemeral events, with optional in-memory history replay for late joiners  
+- **Broadcast** — low-latency ephemeral events, with optional in-memory history: replay for late joiners, recovery after a lost connection  
 - **Binary frames** — media-rate transport, either exclusive (floor control, for push-to-talk) or multiplex (every member sends at once, for calls)  
 - **JWT Auth** — stateless HMAC tokens, with per-channel scoping via token claims  
 - **Rate Limiting** — per-socket message and per-IP connection throttling  
 - **Webhooks** — POST room, member and floor events to your backend, optionally HMAC-signed, retried on failure  
-- **Prometheus Metrics** — `/metrics` endpoint for connections, channels, and throughput  
+- **Prometheus Metrics** — `/metrics` endpoint for connections, throughput, latency, and refusals  
 - **Studio Dashboard** — LiveView admin UI for monitoring, keys, and broadcast  
 
 ## Quick Start
@@ -65,7 +65,7 @@ docker run -d --name konet -p 4000:4000 \
 
 | Language | Package |
 |----------|---------|
-| JavaScript | `@raucheacho/konet-js` |
+| TypeScript / JavaScript | `@raucheacho/konet-js` |
 | React Native | `@raucheacho/konet-rn` |
 | Go | `github.com/raucheacho/konet/sdk/go` |
 | Python | `konet` |

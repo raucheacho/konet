@@ -39,6 +39,7 @@ defmodule Konet.Application do
     ]
 
     with {:ok, pid} <- Supervisor.start_link(children, opts) do
+      Konet.Metrics.attach()
       warn_if_studio_is_open()
       {:ok, pid}
     end
