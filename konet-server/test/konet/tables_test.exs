@@ -118,6 +118,8 @@ defmodule Konet.TablesTest do
     %{position: position} = Konet.History.replay("tables-history", nil)
 
     restart(Konet.History)
+    # It has its name before its partitions are up. It answers once they are.
+    Supervisor.which_children(Konet.History)
 
     # The position too: members must be able to resume across the crash.
     assert %{messages: [%{event: "kept"}]} = Konet.History.replay("tables-history", nil)
