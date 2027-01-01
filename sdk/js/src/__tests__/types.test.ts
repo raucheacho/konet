@@ -71,6 +71,14 @@ describe("event types", () => {
     channel.sendBinary("message", new Uint8Array());
   });
 
+  it("keeps an untyped channel usable through ReturnType", () => {
+    if (!never()) return;
+    const channel: ReturnType<KonetClient["channel"]> = client.channel("room:t");
+    channel.send("anything", {});
+    channel.sendBinary("audio", new Uint8Array());
+    channel.on("konet:floor", ({ holder }) => expectTypeOf(holder).toEqualTypeOf<string | null>());
+  });
+
   it("lets a typed channel go where any channel is accepted", () => {
     if (!never()) return;
     const leave = (channel: Channel<any>) => channel.unsubscribe();
