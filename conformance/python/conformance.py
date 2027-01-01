@@ -9,6 +9,7 @@ import asyncio
 import os
 import sys
 import time
+from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sdk", "python"))
 
@@ -227,6 +228,7 @@ async def main() -> None:
         check(14, "channel survives the whole scenario", await final.wait() is not None, "no final message")
 
         await multiplex(a, b, f"{ROOM}-call")
+        await recovery(a)
 
         if TOKEN_LISTENER:
             await listener(ch_a)
@@ -236,6 +238,90 @@ async def main() -> None:
     finally:
         await a.disconnect()
         await b.disconnect()
+
+
+class Relay:
+    """A TCP relay to the server, whose connections can be cut like a network would."""
+
+    async def __aenter__(self) -> "Relay":
+        target = urlsplit(URL)
+        self._writers: list[asyncio.StreamWriter] = []
+
+        async def pump(reader, writer) -> None:
+            try:
+                while data := await reader.read(65536):
+                    writer.write(data)
+                    await writer.drain()
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+
+        async def accept(near_reader, near_writer) -> None:
+            far_reader, far_writer = await asyncio.open_connection(target.hostname, target.port)
+            self._writers += [near_writer, far_writer]
+            await asyncio.gather(pump(near_reader, far_writer), pump(far_reader, near_writer))
+
+        self._server = await asyncio.start_server(accept, "127.0.0.1", 0)
+        port = self._server.sockets[0].getsockname()[1]
+        self.url = target._replace(netloc=f"127.0.0.1:{port}").geturl()
+        return self
+
+    def cut(self) -> None:
+        for writer in self._writers:
+            writer.transport.abort()
+        self._writers.clear()
+
+    async def __aexit__(self, *_exc) -> None:
+        self._server.close()
+
+
+async def recovery(speaker: KonetClient) -> None:
+    """27-28: a cut connection gets what it missed; an oversized message is refused."""
+    async with Relay() as proxy:
+        client = KonetClient(proxy.url, token=TOKEN_B, max_reconnect_tries=3)
+        ch = client.channel(f"{ROOM}-recovery")
+        sender = speaker.channel(f"{ROOM}-recovery")
+        got: list = []
+        ch.on("m", lambda p: got.append(p["n"]))
+        ch.on("konet:history", lambda p: got.extend(
+            [p["recovered"], *(m["payload"]["n"] for m in p["messages"])]))
+        await client.connect()
+        await sender.subscribe()
+        await ch.subscribe()
+
+        await sender.send("m", {"n": 1})
+        await asyncio.sleep(0.2)
+        proxy.cut()
+        await asyncio.sleep(0.1)
+        await sender.send("m", {"n": 2})
+        await sender.send("m", {"n": 3})
+        for _ in range(50):
+            if 3 in got:
+                break
+            await asyncio.sleep(0.1)
+        await sender.send("m", {"n": 4})
+        await asyncio.sleep(0.2)
+        check(27, "a cut connection gets exactly what it missed", got == [1, True, 2, 3, 4], str(got))
+
+        refused = watch(ch, "send_error")
+        await ch.send("m", {"n": 5, "filler": "x" * 300_000})
+        error = await refused.wait(2.0) or {}
+        await ch.send("m", {"n": 6})
+        await asyncio.sleep(0.2)
+        check(28, "an oversized message is refused, the connection survives",
+              error.get("reason") == "message_too_large" and got[-1] == 6,
+              f"refusal={error.get('reason')} last={got[-1]}")
+
+        refused = watch(ch, "send_error")
+        await ch.send("phx_close", {})
+        error = await refused.wait(2.0) or {}
+        await sender.send("m", {"n": 7})
+        await asyncio.sleep(0.2)
+        check(29, "a name reserved by Konet is refused",
+              error.get("reason") == "reserved_event" and got[-1] == 7,
+              f"refusal={error.get('reason')} last={got[-1]}")
+        await client.disconnect()
 
 
 async def listener(speaker) -> None:

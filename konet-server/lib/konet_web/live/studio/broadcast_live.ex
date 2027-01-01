@@ -19,31 +19,28 @@ defmodule KonetWeb.Studio.BroadcastLive do
     event = String.trim(params["event"] || "message")
     raw_payload = String.trim(params["payload"] || "{}")
 
-    cond do
-      channel == "" ->
-        {:noreply, assign(socket, result: {:error, "Channel name is required"})}
+    with {:channel, true} <- {:channel, channel != ""},
+         :ok <- Konet.Broadcast.check_event(event),
+         {:ok, payload} when is_map(payload) <- Jason.decode(raw_payload),
+         {:too_large, false} <- {:too_large, Konet.MessageSize.too_large?(payload)} do
+      Konet.Broadcast.publish(channel, event, payload)
 
-      true ->
-        case Jason.decode(raw_payload) do
-          {:ok, payload} ->
-            KonetWeb.Endpoint.broadcast("room:#{channel}", event, payload)
-
-            Konet.Metrics.message_sent()
-            Konet.History.record(channel, event, payload)
-
-            {:noreply,
-             assign(socket,
-               channel: channel,
-               event: event,
-               payload: raw_payload,
-               result: {:ok, "Broadcast sent to room:#{channel} — event: #{event}"}
-             )}
-
-          {:error, _} ->
-            {:noreply, assign(socket, result: {:error, "Invalid JSON payload"})}
-        end
+      {:noreply,
+       assign(socket,
+         channel: channel,
+         event: event,
+         payload: raw_payload,
+         result: {:ok, "Broadcast sent to room:#{channel} — event: #{event}"}
+       )}
+    else
+      {:channel, false} -> refuse(socket, "Channel name is required")
+      {:error, :reserved_event} -> refuse(socket, "This event name is reserved by Konet")
+      {:too_large, true} -> refuse(socket, "The payload is over KONET_MAX_MESSAGE_BYTES")
+      _ -> refuse(socket, "The payload must be a JSON object")
     end
   end
+
+  defp refuse(socket, reason), do: {:noreply, assign(socket, result: {:error, reason})}
 
   @impl true
   def render(assigns) do

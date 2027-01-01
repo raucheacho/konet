@@ -6,7 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -256,6 +260,7 @@ func main() {
 	check(14, "channel survives the whole scenario", okFinal, "no final message")
 
 	multiplex(ctx, url, token, a, b, room+"-call", opts)
+	recovery(ctx, url, tokenB, a, room+"-recovery", opts)
 
 	if tokenListener := os.Getenv("KONET_TOKEN_LISTENER"); tokenListener != "" {
 		listener(ctx, url, tokenListener, chA, room, opts)
@@ -264,6 +269,134 @@ func main() {
 	}
 
 	finish()
+}
+
+// relay forwards TCP connections to the server until cut, which drops them the
+// way a network does.
+type relay struct {
+	net.Listener
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func newRelay(target string) (*relay, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	r := &relay{Listener: listener}
+	go func() {
+		for {
+			near, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			far, err := net.Dial("tcp", target)
+			if err != nil {
+				near.Close()
+				continue
+			}
+			r.mu.Lock()
+			r.conns = append(r.conns, near, far)
+			r.mu.Unlock()
+			go func() { _, _ = io.Copy(far, near); far.Close() }()
+			go func() { _, _ = io.Copy(near, far); near.Close() }()
+		}
+	}()
+	return r, nil
+}
+
+func (r *relay) cut() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, conn := range r.conns {
+		conn.Close()
+	}
+	r.conns = nil
+}
+
+// recovery covers steps 27–28: a cut connection gets what it missed, and an
+// oversized message is refused without closing the connection.
+func recovery(ctx context.Context, serverURL, token string, speaker *konet.Client, room string, opts konet.ClientOptions) {
+	target, err := url.Parse(serverURL)
+	if err != nil {
+		fail(27, "a cut connection gets exactly what it missed", err.Error())
+		return
+	}
+	proxy, err := newRelay(target.Host)
+	if err != nil {
+		fail(27, "a cut connection gets exactly what it missed", err.Error())
+		return
+	}
+	defer proxy.Close()
+	target.Host = proxy.Addr().String()
+
+	client := konet.New(target.String(), token, opts)
+	ch, sender := client.Channel(room), speaker.Channel(room)
+	var mu sync.Mutex
+	var got []string
+	record := func(what ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, what...)
+	}
+	received := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(got, " ")
+	}
+	refused := newWaiter()
+	ch.On("m", func(p any) { record(fmt.Sprint(numField(p, "n"))) })
+	ch.On("send_error", func(p any) { refused.deliver(p) })
+	ch.On("konet:history", func(p any) {
+		replay := p.(map[string]any)
+		what := []string{fmt.Sprint(replay["recovered"])}
+		for _, m := range replay["messages"].([]any) {
+			what = append(what, fmt.Sprint(numField(m.(map[string]any)["payload"], "n")))
+		}
+		record(what...)
+	})
+
+	joinCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for _, err := range []error{client.Connect(joinCtx), sender.Subscribe(joinCtx), ch.Subscribe(joinCtx)} {
+		if err != nil {
+			fail(27, "a cut connection gets exactly what it missed", err.Error())
+			return
+		}
+	}
+	defer client.Disconnect()
+
+	_ = sender.Send("m", map[string]any{"n": 1})
+	time.Sleep(200 * time.Millisecond)
+	proxy.cut()
+	time.Sleep(100 * time.Millisecond)
+	_ = sender.Send("m", map[string]any{"n": 2})
+	_ = sender.Send("m", map[string]any{"n": 3})
+	for i := 0; i < 50 && !strings.Contains(received(), "3"); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = sender.Send("m", map[string]any{"n": 4})
+	time.Sleep(200 * time.Millisecond)
+	check(27, "a cut connection gets exactly what it missed", received() == "1 true 2 3 4", received())
+
+	_ = ch.Send("m", map[string]any{"n": 5, "filler": strings.Repeat("x", 300_000)})
+	answer, _ := refused.wait(2 * time.Second)
+	sendError, _ := answer.(konet.SendError)
+	_ = ch.Send("m", map[string]any{"n": 6})
+	time.Sleep(200 * time.Millisecond)
+	check(28, "an oversized message is refused, the connection survives",
+		sendError.Reason == "message_too_large" && received() == "1 true 2 3 4 6",
+		fmt.Sprintf("refusal=%+v received=%s", sendError.Reason, received()))
+
+	_ = ch.Send("phx_close", map[string]any{})
+	answer, _ = refused.wait(2 * time.Second)
+	sendError, _ = answer.(konet.SendError)
+	_ = sender.Send("m", map[string]any{"n": 7})
+	time.Sleep(200 * time.Millisecond)
+	check(29, "a name reserved by Konet is refused",
+		sendError.Reason == "reserved_event" && received() == "1 true 2 3 4 6 7",
+		fmt.Sprintf("refusal=%+v received=%s", sendError.Reason, received()))
 }
 
 // listener covers steps 23–26: a token whose "publish" claim is empty listens

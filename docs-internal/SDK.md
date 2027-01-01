@@ -23,7 +23,9 @@ changement d'une de ces lignes touche les quatre SDK, la conformance et le site.
 | Mode binaire | `binary_mode` dans la charge du `phx_join`, à **chaque** join, reconnexions comprises ; la réponse confirme `{binary_mode}`, absente sur un vieux serveur et lue `exclusive` |
 | Droit de diffuser | `can_publish` dans la réponse du join ; absent sur un serveur d'avant la 0.8.0, et alors **inconnu**, jamais « refusé ». Oublié à la coupure du socket |
 | Floor | `konet:floor_acquire` / `konet:floor_release` attendent une réponse (10 s) ; `konet:floor` `{holder, since}` est diffusé |
-| Historique | un seul `konet:history` `{messages: [{event, payload, timestamp}]}` juste après le join |
+| Historique | un seul `konet:history` `{messages: [{event, payload, timestamp}], position, recovered}` juste après le join |
+| Reprise | `recover` dans la charge du `phx_join`, à **chaque** join : `null`, puis la position du dernier message livré. Un message gardé porte sa position dans `ref`, avec un `join_ref` nul ; c'est ce couple qui le distingue d'une réponse, et le vrai `konet:history` d'un broadcast du même nom. Du join jusqu'au rejeu (ou jusqu'à une réponse sans `replay: true`), le direct est retenu, puis livré sans ce que le rejeu contenait. Rien manqué : pas d'événement. `unsubscribe` oublie la position |
+| Taille reçue | aucune limite côté client : celles des bibliothèques (32 Ko en Go, 1 Mo en Python) coupaient la connexion sur la liste de présence d'une grande salle |
 | Refs des trames binaires | préfixées par `b` : une réponse à une ref `b…` sans attente enregistrée est un refus, remonté en événement `binary_error {topic, reason}`, au plus une fois par motif et par seconde |
 | Trame binaire du serveur | `decodeServerFrame` : un push du serveur n'a **pas** de `ref`, contrairement à un push du client (format dans [`reference/binary.mdx`](../docs/pages/reference/binary.mdx#wire-format)) |
 | Préfixe multiplex | sur un topic multiplex confirmé, chaque trame reçue commence par `taille \| émetteur` ; les SDK le retirent et passent l'émetteur au handler |
@@ -36,7 +38,7 @@ changement d'une de ces lignes touche les quatre SDK, la conformance et le site.
 
 Chaque SDK teste son propre cadrage contre un serveur simulé. Ce qui croise les
 deux moitiés, c'est [`conformance/`](../conformance/README.md) : un vrai
-serveur, le même scénario de 26 étapes joué par JS, Go et Python, en CI. Le
+serveur, le même scénario de 29 étapes joué par JS, Go et Python, en CI. Le
 détail et ce qui n'est pas couvert : [TESTING.md](TESTING.md#3-la-conformance).
 
 ## 3. Ce qui n'est pas pareil partout

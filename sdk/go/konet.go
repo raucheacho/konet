@@ -147,6 +147,11 @@ func (c *Client) dial(ctx context.Context) (*websocket.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("konet: connect: %w", err)
 	}
+	// The library closes the connection on a message over 32 KB, and the
+	// presence list of a room with some 250 members is one: joining such a room
+	// dropped the client, on every reconnect again. The server is the one this
+	// client chose to trust, and it bounds what members can send.
+	conn.SetReadLimit(-1)
 	return conn, nil
 }
 

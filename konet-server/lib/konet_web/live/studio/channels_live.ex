@@ -79,7 +79,7 @@ defmodule KonetWeb.Studio.ChannelsLive do
   defp room_presence(nil), do: []
 
   defp room_presence(room_id) do
-    Konet.Presence.list("room:#{room_id}")
+    Konet.Presence.members("room:#{room_id}")
     |> Enum.map(fn {user_id, %{metas: [meta | _]}} ->
       %{user_id: user_id, role: Map.get(meta, :role, "user")}
     end)

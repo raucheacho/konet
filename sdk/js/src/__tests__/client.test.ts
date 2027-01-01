@@ -404,7 +404,7 @@ describe("binary mode", () => {
     const { channel, join } = await connectAndJoin();
 
     // Unchanged on the wire for every existing push-to-talk client.
-    expect(join[4]).toEqual({});
+    expect(join[4]).toEqual({ recover: null });
     // A server older than the mode replies `{}`; it only ever did exclusive.
     expect(channel.binaryMode).toBe("exclusive");
   });
@@ -418,7 +418,7 @@ describe("binary mode", () => {
 
     socket.open();
     const join = socket.lastFrameOf("phx_join")!;
-    expect(join[4]).toEqual({ binary_mode: "multiplex" });
+    expect(join[4]).toEqual({ recover: null, binary_mode: "multiplex" });
     replyTo(socket, join, "ok", { binary_mode: "multiplex" });
     await joined;
     expect(channel.binaryMode).toBe("multiplex");
@@ -430,7 +430,10 @@ describe("binary mode", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     const socket2 = MockWebSocket.last();
     socket2.open();
-    expect(socket2.lastFrameOf("phx_join")![4]).toEqual({ binary_mode: "multiplex" });
+    expect(socket2.lastFrameOf("phx_join")![4]).toEqual({
+      recover: null,
+      binary_mode: "multiplex",
+    });
 
     client.disconnect();
   });
@@ -596,7 +599,7 @@ describe("binary refusals", () => {
     channel.on("binary_error", (e) => errors.push(e));
 
     const refuse = (ref: string, reason: string) =>
-      socket.serverSend([null, ref, TOPIC, "phx_reply", { status: "error", response: { reason } }]);
+      socket.serverSend(["1", ref, TOPIC, "phx_reply", { status: "error", response: { reason } }]);
 
     refuse("b10", "floor_required");
     refuse("b11", "floor_required"); // same second: folded into the first
@@ -611,7 +614,7 @@ describe("binary refusals", () => {
     expect(errors).toHaveLength(3);
 
     // A late reply to a text send is not a binary refusal.
-    socket.serverSend([null, "14", TOPIC, "phx_reply", { status: "error", response: { reason: "x" } }]);
+    socket.serverSend(["1", "14", TOPIC, "phx_reply", { status: "error", response: { reason: "x" } }]);
     expect(errors).toHaveLength(3);
     client.disconnect();
   });
@@ -644,6 +647,110 @@ describe("floor refusals", () => {
     const error = (await pending.catch((e) => e)) as KonetRequestError;
     expect(error.reason).toBe("not_holder");
     expect(error.holder).toBeUndefined();
+    client.disconnect();
+  });
+});
+
+describe("recovery", () => {
+  const kept = (position: string, n: number): WireFrame => [null, position, TOPIC, "m", { n }];
+  const entry = (n: number) => ({ event: "m", payload: { n }, timestamp: "2027-01-01T00:00:00Z" });
+
+  /** Join a server that keeps history, with everything the application receives in `got`. */
+  async function joinWithHistory(replay: object) {
+    const client = new KonetClient("ws://localhost:4000/socket", { token: "kt_test" });
+    client.connect();
+    const channel = client.channel<{ m: { n: number } }>(TOPIC);
+    const got: unknown[] = [];
+    channel.on("m", ({ n }) => got.push(n));
+    channel.on("konet:history", ({ messages, recovered }) =>
+      got.push({ recovered, messages: messages.map((m) => (m.payload as { n: number }).n) })
+    );
+    void channel.subscribe();
+    MockWebSocket.last().open();
+    answerJoin(replay);
+    return { client, channel, got };
+  }
+
+  const asked = () => MockWebSocket.last().lastFrameOf("phx_join")![4];
+
+  function answerJoin(replay: object, ...live: WireFrame[]) {
+    const socket = MockWebSocket.last();
+    const join = socket.lastFrameOf("phx_join")!;
+    replyTo(socket, join, "ok", { replay: true });
+    live.forEach((frame) => socket.serverSend(frame));
+    socket.serverSend([join[0], null, TOPIC, "konet:history", replay]);
+  }
+
+  function reconnect() {
+    MockWebSocket.last().drop();
+    vi.advanceTimersByTime(1_000);
+    MockWebSocket.last().open();
+  }
+
+  it("resumes after the last message it delivered", async () => {
+    const { client, got } = await joinWithHistory({
+      messages: [entry(1)],
+      position: "e:1",
+      recovered: false,
+    });
+    MockWebSocket.last().serverSend(kept("e:2", 2));
+
+    reconnect();
+    expect(asked()).toEqual({ recover: "e:2" });
+    answerJoin({ messages: [entry(3), entry(4)], position: "e:4", recovered: true });
+
+    expect(got).toEqual([
+      { recovered: false, messages: [1] },
+      2,
+      { recovered: true, messages: [3, 4] },
+    ]);
+    client.disconnect();
+  });
+
+  it("holds live messages back until the replay, and drops those it contained", async () => {
+    const { client, got } = await joinWithHistory({ messages: [], position: "e:0", recovered: false });
+
+    reconnect();
+    answerJoin(
+      { messages: [entry(1), entry(2)], position: "e:2", recovered: true },
+      kept("e:2", 2),
+      kept("e:3", 3)
+    );
+    expect(got).toEqual([{ recovered: true, messages: [1, 2] }, 3]);
+
+    reconnect();
+    expect(asked()).toEqual({ recover: "e:3" });
+    client.disconnect();
+  });
+
+  it("is silent when nothing was missed, and speaks when something was lost", async () => {
+    const { client, got } = await joinWithHistory({ messages: [], position: "e:5", recovered: false });
+    expect(got).toEqual([]);
+
+    reconnect();
+    answerJoin({ messages: [], position: "e:5", recovered: true });
+    expect(got).toEqual([]);
+
+    reconnect();
+    answerJoin({ messages: [], position: "f:0", recovered: false });
+    expect(got).toEqual([{ recovered: false, messages: [] }]);
+    client.disconnect();
+  });
+
+  it("starts afresh after unsubscribe()", async () => {
+    const { client, channel } = await joinWithHistory({ messages: [], position: "e:5", recovered: false });
+    channel.unsubscribe();
+    void channel.subscribe();
+    expect(asked()).toEqual({ recover: null });
+    client.disconnect();
+  });
+
+  it("does not take a broadcast named konet:history for the server's", async () => {
+    const { client } = await joinWithHistory({ messages: [], position: "e:5", recovered: false });
+    const forged = { messages: [], position: "e:99", recovered: true };
+    MockWebSocket.last().serverSend([null, "e:6", TOPIC, "konet:history", forged]);
+    reconnect();
+    expect(asked()).toEqual({ recover: "e:6" });
     client.disconnect();
   });
 });

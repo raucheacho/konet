@@ -21,6 +21,8 @@ defmodule Konet.ChannelRegistry do
     |> Enum.sort_by(& &1.id)
   end
 
+  def occupied?(room_id), do: :ets.member(@table, room_id)
+
   # The table is created and owned by Konet.Tables, not here: an ETS table dies
   # with its owner, so creating it in this init/1 meant a crash of this
   # GenServer emptied the channel list while sockets were still connected — and

@@ -1,6 +1,7 @@
 // Conformance scenario — JavaScript SDK against a real konet-server.
 // See ../README.md for the numbered steps.
 
+import net from "node:net";
 import { createClient } from "../../sdk/js/dist/index.mjs";
 
 const URL = process.env.KONET_URL ?? "ws://127.0.0.1:4009/socket";
@@ -302,12 +303,94 @@ async function main() {
   }
   third.disconnect();
 
+  await recovery(a);
+
   if (TOKEN_LISTENER) await listener(chA);
   else console.log("SKIP 23-26 KONET_TOKEN_LISTENER is not set");
 
   a.disconnect();
   b.disconnect();
   c.disconnect();
+}
+
+/** A TCP relay to the server, whose connections can be cut like a network would. */
+async function relay() {
+  const url = new globalThis.URL(URL);
+  const { hostname, port } = url;
+  const sockets = new Set();
+  const server = net.createServer((near) => {
+    const far = net.connect(Number(port), hostname);
+    for (const [from, to] of [[near, far], [far, near]]) {
+      sockets.add(from);
+      from.on("error", () => {});
+      from.on("close", () => to.destroy());
+      from.pipe(to);
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  url.port = String(server.address().port);
+  return {
+    url: url.href,
+    cut: () => sockets.forEach((socket) => socket.destroy()),
+    close: () => server.close(),
+  };
+}
+
+// 27–28 — a cut connection gets what it missed; an oversized message is refused
+async function recovery(speaker) {
+  const proxy = await relay();
+  const client = createClient(proxy.url, { token: TOKEN_B, reconnectDelayMs: 1_000 });
+  const ch = client.channel(`${ROOM}-recovery`);
+  const sender = speaker.channel(`${ROOM}-recovery`);
+  await sender.subscribe();
+  await ch.subscribe();
+
+  const got = [];
+  ch.on("m", ({ n }) => got.push(n));
+  ch.on("konet:history", ({ messages, recovered }) =>
+    got.push(recovered, ...messages.map((m) => m.payload.n))
+  );
+  sender.send("m", { n: 1 });
+  await sleep(200);
+  proxy.cut();
+  await sleep(100);
+  sender.send("m", { n: 2 });
+  sender.send("m", { n: 3 });
+  for (let i = 0; i < 50 && got.length < 4; i++) await sleep(100);
+  sender.send("m", { n: 4 });
+  await sleep(200);
+  check(
+    27,
+    "a cut connection gets exactly what it missed",
+    JSON.stringify(got) === JSON.stringify([1, true, 2, 3, 4]),
+    JSON.stringify(got)
+  );
+
+  const sendError = next(ch, "send_error", 2000);
+  ch.send("m", { n: 5, filler: "x".repeat(300_000) });
+  const refused = await sendError;
+  ch.send("m", { n: 6 });
+  await sleep(200);
+  check(
+    28,
+    "an oversized message is refused, the connection survives",
+    refused?.reason === "message_too_large" && got.at(-1) === 6,
+    `refusal=${refused?.reason} last=${got.at(-1)}`
+  );
+
+  const reserved = next(ch, "send_error", 2000);
+  ch.send("phx_close", {});
+  const denied = await reserved;
+  sender.send("m", { n: 7 });
+  await sleep(200);
+  check(
+    29,
+    "a name reserved by Konet is refused",
+    denied?.reason === "reserved_event" && got.at(-1) === 7,
+    `refusal=${denied?.reason} last=${got.at(-1)}`
+  );
+  client.disconnect();
+  proxy.close();
 }
 
 // 23–26 — a token whose "publish" claim is empty listens and never sends

@@ -43,5 +43,5 @@ export React Native, variables du CLI, IP derrière un proxy, Studio, `POST
 1. React Native dans la conformance (demande un runtime RN).
 2. Les webhooks et l'API HTTP de bout en bout, hors tests du serveur.
 3. Le CLI contre un vrai démon Docker en CI.
-4. La charge : aucun test ne mesure le nombre de sockets ou le débit tenus par
-   un nœud ; l'agent de l'exemple sert de test à la main.
+4. La charge, en CI : `loadtest/` se lance à la main, et n'a encore tourné que sur un
+   portable partagé avec le serveur, jamais sur un VPS à travers un vrai réseau.

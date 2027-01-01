@@ -75,7 +75,7 @@ func TestServerEnvCoversEveryServerVariable(t *testing.T) {
 	cfg.Server.TrustedProxyHops = 2
 	cfg.Server.LogBroadcasts = &logBroadcasts
 	cfg.Server.DataVolume = "konet-data"
-	cfg.Limits = LimitsConfig{1, 2, 3, 4, 5, &members}
+	cfg.Limits = LimitsConfig{1, 2, 3, 4, 5, 6, &members}
 	cfg.History = HistoryConfig{Limit: 6, TTLSeconds: 7}
 	cfg.Webhooks = WebhooksConfig{URL: "https://example.test/hook", Secret: "s", Retries: 8, Concurrency: 9}
 

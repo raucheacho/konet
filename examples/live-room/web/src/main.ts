@@ -216,7 +216,10 @@ function wireIncoming(channel: Room) {
 
   // Late joiners get the recent chat backlog in one push if the server has
   // KONET_HISTORY_LIMIT > 0. Older, "already happened" messages render dimmed.
-  channel.on("konet:history", ({ messages }) => {
+  // After a lost connection it holds only what was missed; `recovered` is false
+  // when it is the whole backlog, which then replaces what is displayed.
+  channel.on("konet:history", ({ messages, recovered }) => {
+    if (!recovered) feed.replaceChildren();
     for (const m of messages) {
       // A replayed payload is `unknown`: the buffer holds every event of the room.
       if (m.event === "chat") renderChat(m.payload as ChatMessage, { history: true });

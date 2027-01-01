@@ -127,8 +127,7 @@ defmodule KonetWeb.RoomChannelTest do
       ref = push(socket, "broadcast", %{"event" => "nope", "payload" => %{}})
       assert_reply ref, :error, %{reason: "publish_denied"}
       refute_broadcast "nope", _
-      :sys.get_state(Konet.History)
-      assert Konet.History.list("pub-trace") == []
+      assert Konet.History.replay("pub-trace", nil).messages == []
       assert Konet.Metrics.get().messages_total == sent
 
       KonetWeb.Endpoint.broadcast!("room:pub-trace", "news", %{"n" => 1})
@@ -216,6 +215,21 @@ defmodule KonetWeb.RoomChannelTest do
 
       ref = push(socket, "broadcast", %{"missing" => "event and payload"})
       assert_reply ref, :error, %{reason: "unsupported_event"}
+    end
+
+    # A member could pass for the server: close the others' channel, or show
+    # somebody else as holding the floor.
+    test "refuses a broadcast under a name of the server or the SDKs" do
+      socket = connect_with(%{"sub" => "sender"})
+      {:ok, _, socket} = subscribe_and_join(socket, "room:reserved")
+
+      for event <- ~w(phx_close konet:floor presence presence_state presence_diff send_error
+                      binary_error) do
+        ref = push(socket, "broadcast", %{"event" => event, "payload" => %{"fake" => true}})
+        assert_reply ref, :error, %{reason: "reserved_event"}
+      end
+
+      refute_broadcast _, %{"fake" => true}
     end
   end
 
@@ -666,21 +680,96 @@ defmodule KonetWeb.RoomChannelTest do
 
   describe "history replay" do
     test "late joiner receives buffered messages" do
-      Application.put_env(:konet, :history_limit, 5)
-      on_exit(fn -> Application.put_env(:konet, :history_limit, 0) end)
+      enable_history()
 
-      Konet.History.record("replay-test", "update", %{"v" => 1})
-      Konet.History.record("replay-test", "update", %{"v" => 2})
-      # record/3 is a cast: drain it, or the join can read the buffer first and
-      # push no konet:history at all.
-      :sys.get_state(Konet.History)
+      Konet.Broadcast.publish("replay-test", "update", %{"v" => 1})
+      Konet.Broadcast.publish("replay-test", "update", %{"v" => 2})
 
       socket = connect_with(%{"sub" => "late"})
-      {:ok, _, _socket} = subscribe_and_join(socket, "room:replay-test")
+      {:ok, %{replay: false}, _socket} = subscribe_and_join(socket, "room:replay-test")
 
       assert_push "konet:history", %{messages: [first, second]}
       assert first.payload == %{"v" => 1}
       assert second.payload == %{"v" => 2}
+    end
+
+    test "a client that cannot resume hears nothing from an empty room" do
+      enable_history()
+      {:ok, _, _} = subscribe_and_join(connect_with(%{"sub" => "old"}), "room:replay-old")
+      assert_push "presence_state", _
+      refute_push "konet:history", _
+    end
+
+    test "a client that can resume is answered even when there is nothing" do
+      enable_history()
+      socket = connect_with(%{"sub" => "new"})
+
+      assert {:ok, %{replay: true}, _} =
+               subscribe_and_join(socket, "room:replay-new", %{"recover" => nil})
+
+      assert_push "konet:history", %{messages: [], recovered: false, position: position}
+
+      Konet.Broadcast.publish("replay-new", "missed", %{})
+
+      {:ok, _, _} =
+        subscribe_and_join(connect_with(%{"sub" => "new"}), "room:replay-new", %{
+          "recover" => position
+        })
+
+      assert_push "konet:history", %{messages: [%{event: "missed"}], recovered: true}
+    end
+
+    test "nothing is announced when history is off" do
+      socket = connect_with(%{"sub" => "off"})
+
+      assert {:ok, %{replay: false}, _} =
+               subscribe_and_join(socket, "room:replay-off", %{"recover" => nil})
+
+      refute_push "konet:history", _
+    end
+  end
+
+  defp enable_history do
+    Application.put_env(:konet, :history_limit, 5)
+    on_exit(fn -> Application.put_env(:konet, :history_limit, 0) end)
+  end
+
+  describe "messages the server cannot take" do
+    setup do
+      {:ok, _, socket} = subscribe_and_join(connect_with(%{"sub" => "big"}), "room:big")
+      {:ok, socket: socket}
+    end
+
+    test "an oversized one is refused with the limit, and charged", %{socket: socket} do
+      Application.put_env(:konet, :rate_limit_messages, 1)
+      on_exit(fn -> Application.delete_env(:konet, :rate_limit_messages) end)
+
+      max = Konet.MessageSize.max_bytes()
+      ref = push(socket, "konet:oversized", %{})
+      assert_reply ref, :error, %{reason: "message_too_large", max_bytes: ^max}
+      ref = push(socket, "konet:oversized", %{})
+      assert_reply ref, :error, %{reason: "rate_limited"}
+    end
+
+    test "an oversized frame is refused like any binary one", %{socket: socket} do
+      ref = push(socket, "konet:oversized", {:binary, ""})
+      assert_reply ref, :error, %{reason: "message_too_large"}
+    end
+
+    # These used to raise in Phoenix's broadcast and take the channel down.
+    test "a payload that is not an object, or an event that is not a name", %{socket: socket} do
+      for bad <- [%{"event" => "e", "payload" => 5}, %{"event" => 5, "payload" => %{}}] do
+        ref = push(socket, "broadcast", bad)
+        assert_reply ref, :error, %{reason: "unsupported_event"}
+      end
+    end
+
+    test "every refusal is counted under its reason", %{socket: socket} do
+      count = fn -> Map.get(Konet.Metrics.refusals(), {:message, "message_too_large"}, 0) end
+      before = count.()
+      ref = push(socket, "konet:oversized", %{})
+      assert_reply ref, :error, _
+      assert count.() == before + 1
     end
   end
 end

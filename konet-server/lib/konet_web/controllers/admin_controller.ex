@@ -1,6 +1,6 @@
 defmodule KonetWeb.AdminController do
   use KonetWeb, :controller
-  alias Konet.{Auth, Presence, Metrics, ChannelRegistry}
+  alias Konet.{Auth, Presence, Metrics, MessageSize, ChannelRegistry}
 
   def root(conn, _params) do
     json(conn, %{
@@ -33,7 +33,7 @@ defmodule KonetWeb.AdminController do
     case require_service_key(conn) do
       {:ok, _claims} ->
         presence =
-          Presence.list("room:#{channel}")
+          Presence.members("room:#{channel}")
           |> Enum.map(fn {user_id, %{metas: metas}} ->
             %{user_id: user_id, metas: metas}
           end)
@@ -53,16 +53,14 @@ defmodule KonetWeb.AdminController do
       {:ok, _claims} ->
         case broadcast_params(params) do
           {:ok, channel, event, payload} ->
-            KonetWeb.Endpoint.broadcast("room:#{channel}", event, payload)
-            Metrics.message_sent()
-            Konet.History.record(channel, event, payload)
+            Konet.Broadcast.publish(channel, event, payload)
             json(conn, %{ok: true, channel: channel, event: event})
 
-          {:error, reason} ->
+          {:error, status, reason} ->
             # Phoenix used to answer a missing field with a 400 page that was
             # not JSON (no matching action clause), and said nothing of which
             # field was wrong.
-            conn |> put_status(:bad_request) |> json(%{error: reason})
+            conn |> put_status(status) |> json(%{error: reason})
         end
 
       {:halt, conn} ->
@@ -76,13 +74,24 @@ defmodule KonetWeb.AdminController do
 
     cond do
       not (is_binary(channel) and channel != "") ->
-        {:error, "channel is required: a non-empty string, without the room: prefix"}
+        {:error, :bad_request,
+         "channel is required: a non-empty string, without the room: prefix"}
 
       not (is_binary(event) and event != "") ->
-        {:error, "event is required: a non-empty string"}
+        {:error, :bad_request, "event is required: a non-empty string"}
+
+      Konet.Broadcast.check_event(event) != :ok ->
+        {:error, :bad_request, "event is a name reserved by Konet"}
 
       not Map.has_key?(params, "payload") ->
-        {:error, "payload is required"}
+        {:error, :bad_request, "payload is required"}
+
+      not is_map(params["payload"]) ->
+        {:error, :bad_request, "payload must be a JSON object"}
+
+      MessageSize.too_large?(params["payload"]) ->
+        {:error, :request_entity_too_large,
+         "payload is over the #{MessageSize.max_bytes()} bytes a message may carry"}
 
       true ->
         {:ok, channel, event, params["payload"]}
@@ -98,6 +107,8 @@ defmodule KonetWeb.AdminController do
           connections: m.connections,
           messages_total: m.messages_total,
           messages_per_second: m.messages_rate,
+          refusals_total: Metrics.refusals() |> Map.values() |> Enum.sum(),
+          memory_bytes: :erlang.memory(:total),
           uptime_seconds: DateTime.diff(DateTime.utc_now(), m.started_at, :second),
           channels: length(ChannelRegistry.list())
         })
@@ -129,6 +140,18 @@ defmodule KonetWeb.AdminController do
         # HELP konet_uptime_seconds Seconds since boot
         # TYPE konet_uptime_seconds counter
         konet_uptime_seconds #{uptime}
+        # HELP konet_memory_bytes Memory allocated by the server
+        # TYPE konet_memory_bytes gauge
+        konet_memory_bytes #{:erlang.memory(:total)}
+        # HELP konet_run_queue Processes waiting for a CPU; lasting above 0 means the server is saturated
+        # TYPE konet_run_queue gauge
+        konet_run_queue #{:erlang.statistics(:total_run_queue_lengths_all)}
+        # HELP konet_refusals_total Connections, joins, messages and binary frames refused
+        # TYPE konet_refusals_total counter
+        #{refusals()}
+        # HELP konet_message_duration_seconds Time to check a message and hand it to every member
+        # TYPE konet_message_duration_seconds histogram
+        #{durations()}
         """
 
         conn
@@ -138,6 +161,32 @@ defmodule KonetWeb.AdminController do
       {:halt, conn} ->
         conn
     end
+  end
+
+  defp refusals do
+    Enum.map_join(Metrics.refusals(), "\n", fn {{on, reason}, count} ->
+      ~s(konet_refusals_total{on="#{on}",reason="#{reason}"} #{count})
+    end)
+  end
+
+  defp durations do
+    Enum.map_join(Metrics.durations(), "\n", fn {kind, %{buckets: buckets, sum: sum}} ->
+      {_, count} = List.last(buckets)
+
+      lines =
+        for {le, count} <- buckets do
+          ~s(konet_message_duration_seconds_bucket{kind="#{kind}",le="#{le}"} #{count})
+        end
+
+      Enum.join(
+        lines ++
+          [
+            ~s(konet_message_duration_seconds_sum{kind="#{kind}"} #{sum}),
+            ~s(konet_message_duration_seconds_count{kind="#{kind}"} #{count})
+          ],
+        "\n"
+      )
+    end)
   end
 
   defp require_service_key(conn) do

@@ -44,7 +44,8 @@ export interface KonetBinaryError {
   topic: string;
   /**
    * `"floor_required"` (exclusive topic, floor not held), `"publish_denied"`
-   * (the token may not send on this topic) or `"rate_limited"`.
+   * (the token may not send on this topic), `"message_too_large"` or
+   * `"rate_limited"`.
    */
   reason: string;
 }
@@ -83,7 +84,7 @@ export interface KonetSendError {
   /** The application event name passed to `send()`. */
   event: string;
   payload: unknown;
-  /** Server-supplied reason, e.g. "rate_limited" or "publish_denied". */
+  /** Server-supplied reason, e.g. "rate_limited", "publish_denied" or "message_too_large". */
   reason: string;
 }
 
@@ -103,6 +104,14 @@ interface JoinWaiter {
 // Konet acknowledges a broadcast only when it refuses it, so a send that stays
 // silent for this long is assumed to have gone through and stops being tracked.
 const SEND_REPLY_GRACE_MS = 10_000;
+
+/** Whether a position, `"<epoch>:<number>"`, comes after another. */
+function isAfter(position: string, other: string | null): boolean {
+  if (other === null) return true;
+  const [epoch, number] = position.split(":");
+  const [otherEpoch, otherNumber] = other.split(":");
+  return epoch !== otherEpoch || Number(number) > Number(otherNumber);
+}
 
 /**
  * A topic the client joined, or can join.
@@ -140,6 +149,14 @@ export class Channel<Events extends object = UntypedEvents> {
   private joinWaiters: JoinWaiter[] = [];
   private pendingSends: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private binaryErrorAt: Map<string, number> = new Map();
+
+  // Where this client is in the room's history: the position of the last
+  // message it delivered. Sent on every join, so that a reconnect gets what it
+  // missed. Forgotten by unsubscribe(): coming back later is a fresh start.
+  private position: string | null = null;
+  // Live messages received before the replay of what came before them. Null when
+  // there is nothing to wait for.
+  private held: PhxMessage[] | null = null;
 
   constructor(
     topic: string,
@@ -222,6 +239,8 @@ export class Channel<Events extends object = UntypedEvents> {
 
     this.state = "idle";
     this.joinRef = null;
+    this.position = null;
+    this.held = null;
     this.clearPendingSends();
   }
 
@@ -395,6 +414,19 @@ export class Channel<Events extends object = UntypedEvents> {
 
   /** @internal called by KonetClient when a message arrives for this topic */
   _receive(msg: PhxMessage): void {
+    // Only a message the server keeps in history has a position, in `ref`. A
+    // reply or a push has a `joinRef`, which also tells the server's own
+    // konet:history from a broadcast someone gave that name.
+    if (msg.joinRef === null && msg.ref !== null) {
+      if (this.held) this.held.push(msg);
+      else this.deliverKept(msg);
+      return;
+    }
+    if (msg.joinRef !== null && msg.event === "konet:history") {
+      this.replayed(msg.payload as KonetEvents["konet:history"] & { position?: string });
+      return;
+    }
+
     switch (msg.event) {
       case "phx_reply": {
         const resp = msg.payload as { status: string; response: unknown };
@@ -431,6 +463,32 @@ export class Channel<Events extends object = UntypedEvents> {
     }
   }
 
+  private deliverKept(msg: PhxMessage): void {
+    this.position = msg.ref;
+    this.emit(msg.event, msg.payload);
+  }
+
+  private replayed(replay: KonetEvents["konet:history"] & { position?: string }): void {
+    const resuming = this.position !== null;
+    this.position = replay.position ?? null;
+
+    // Nothing missed is not worth an event; something lost is, even when there
+    // is nothing left to show for it.
+    if (replay.messages.length > 0 || (resuming && !replay.recovered)) {
+      this.emit("konet:history", replay);
+    }
+    this.releaseHeld();
+  }
+
+  /** Deliver the live messages held back, minus those the replay contained. */
+  private releaseHeld(): void {
+    const held = this.held ?? [];
+    this.held = null;
+    for (const msg of held) {
+      if (isAfter(msg.ref!, this.position)) this.deliverKept(msg);
+    }
+  }
+
   /** @internal the socket is (re)open — restore the join the server lost */
   _rejoin(): void {
     if (!this.wantsJoin) return;
@@ -444,6 +502,7 @@ export class Channel<Events extends object = UntypedEvents> {
     this.joinRef = null;
     this.confirmedBinaryMode = null;
     this.confirmedCanPublish = null;
+    this.held = null;
 
     // Konet only replies to a broadcast it refused, so an in-flight send whose
     // socket died is indistinguishable from one that was accepted. Drop the
@@ -455,6 +514,7 @@ export class Channel<Events extends object = UntypedEvents> {
     this.state = "joining";
     const ref = this.nextRef();
     this.joinRef = ref;
+    this.held = [];
 
     this.onceReply(ref, (response: { status: string; response: unknown }) => {
       // A reply from a join that a reconnect already superseded.
@@ -465,12 +525,15 @@ export class Channel<Events extends object = UntypedEvents> {
         const reply = response.response as {
           binary_mode?: BinaryMode;
           can_publish?: boolean;
+          replay?: boolean;
         } | null;
         this.confirmedBinaryMode = reply?.binary_mode ?? "exclusive";
         this.confirmedCanPublish = reply?.can_publish ?? null;
+        if (!reply?.replay) this.releaseHeld();
         this.resolveJoinWaiters();
       } else {
         this.state = "errored";
+        this.held = null;
         // wantsJoin stays set: a rejection is often a stale or expired token,
         // and the next reconnect should try again with whatever token the
         // client holds by then.
@@ -489,7 +552,10 @@ export class Channel<Events extends object = UntypedEvents> {
       ref,
       topic: this.topic,
       event: "phx_join",
-      payload: this.requestedBinaryMode ? { binary_mode: this.requestedBinaryMode } : {},
+      payload: {
+        recover: this.position,
+        ...(this.requestedBinaryMode && { binary_mode: this.requestedBinaryMode }),
+      },
     });
   }
 

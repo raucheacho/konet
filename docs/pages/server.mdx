@@ -8,7 +8,8 @@ The Konet Server is an Elixir/Phoenix application packaged as a Docker image. It
 
 It has no database: every piece of state — presence, channel counts, floors,
 history, Studio logs — lives in memory and is gone after a restart. It runs as a
-single node; two instances behind a load balancer would not share any of it.
+single node; two instances behind a load balancer would not share any of it. What
+one node holds is measured in [Capacity](/server/capacity).
 
 ## Architecture
 

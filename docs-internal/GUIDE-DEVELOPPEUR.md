@@ -78,8 +78,8 @@ Le SDK React Native résout le cœur depuis `../js` (alias `tsconfig` et
 Mode d'emploi côté utilisateur : [`examples/live-room/README.md`](../examples/live-room/README.md).
 L'appli web consomme le SDK JS **local** (`file:../../../sdk/js`) : une
 modification du SDK s'y voit après `npm run build` dans `sdk/js`. L'agent
-Python sert aussi de test de charge (`AGENT_COUNT`, débit affiché toutes les
-deux secondes).
+Python peut se multiplier (`AGENT_COUNT`, débit affiché toutes les deux secondes) ;
+pour mesurer, utiliser [`loadtest/`](../loadtest/README.md).
 
 ### Le site public
 

@@ -66,6 +66,8 @@ fi
 # refusal step fail, which is exactly the sort of contract detail this harness
 # exists to pin.
 info "Minting tokens"
+# Compiled apart: what mix prints while compiling would be read as the tokens.
+(cd "$ROOT/konet-server" && MIX_ENV=dev mix compile) || exit 2
 TOKENS="$(
     cd "$ROOT/konet-server" && \
     KONET_JWT_SECRET="$SECRET" MIX_ENV=dev mix run --no-start -e '

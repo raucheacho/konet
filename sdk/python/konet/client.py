@@ -133,9 +133,15 @@ class KonetClient:
         params = urlencode({"token": self._token, "vsn": "2.0.0"})
         return f"{base}/websocket?{params}"
 
+    async def _open(self) -> websockets.ClientConnection:
+        # No limit on what is received: the library closes the connection on a
+        # message over 1 MB, and the history of a room can be one. The server is
+        # the one this client chose to trust, and it bounds what members can send.
+        return await websockets.connect(self._websocket_url(), max_size=None)
+
     async def connect(self) -> None:
         self._emit_status(ConnectionStatus("connecting"))
-        self._ws = await websockets.connect(self._websocket_url())
+        self._ws = await self._open()
         self._connected = True
         self._pending_heartbeat_ref = None
         self._emit_status(ConnectionStatus("connected"))
@@ -354,7 +360,7 @@ class KonetClient:
 
             self._emit_status(ConnectionStatus("connecting"))
             try:
-                self._ws = await websockets.connect(self._websocket_url())
+                self._ws = await self._open()
             except Exception:
                 self._ws = None
                 continue

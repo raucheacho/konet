@@ -18,7 +18,15 @@ defmodule KonetWeb.Endpoint do
   # WebSocket only. The long-poll transport used to be mounted too, though no
   # SDK speaks it: a second way in, with its own sessions, for nobody.
   socket "/socket", KonetWeb.UserSocket,
-    websocket: [timeout: 45_000, connect_info: [:peer_data, :x_headers]],
+    websocket: [
+      timeout: 45_000,
+      connect_info: [:peer_data, :x_headers],
+      serializer: [
+        # For a client that asks for no version. Ours all ask for 2.0.0.
+        {Phoenix.Socket.V1.JSONSerializer, "~> 1.0.0"},
+        {KonetWeb.Serializer, "~> 2.0.0"}
+      ]
+    ],
     longpoll: false
 
   socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]

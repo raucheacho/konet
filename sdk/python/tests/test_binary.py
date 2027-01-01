@@ -143,7 +143,7 @@ def test_exclusive_frames_are_left_untouched():
 
 
 def _refusal(ref, reason):
-    return [None, ref, "room:t", "phx_reply", {"status": "error", "response": {"reason": reason}}]
+    return ["1", ref, "room:t", "phx_reply", {"status": "error", "response": {"reason": reason}}]
 
 
 def test_binary_frames_carry_a_recognisable_ref():

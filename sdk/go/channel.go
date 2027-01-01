@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,8 +45,8 @@ func WithBinaryMode(mode BinaryMode) ChannelOption {
 
 // BinaryError is the payload of a channel's "binary_error" event: the server
 // refused binary frames, for Reason — "floor_required" (exclusive topic, floor
-// not held), "publish_denied" (the token may not send on this topic) or
-// "rate_limited". Reported at most once per reason per second.
+// not held), "publish_denied" (the token may not send on this topic),
+// "message_too_large" or "rate_limited". Reported at most once per reason per second.
 // Register for it with On("binary_error", …).
 type BinaryError struct {
 	Topic  string
@@ -90,7 +91,8 @@ func (e *RequestError) Error() string {
 }
 
 // SendError is the payload of a channel's "send_error" event: the server
-// refused a Send, for Reason — "rate_limited" or "publish_denied". Register for
+// refused a Send, for Reason — "rate_limited", "publish_denied" or
+// "message_too_large". Register for
 // it with On("send_error", …). A Send the server accepts gets no reply at all, so this
 // is the only way to learn that one was dropped.
 type SendError struct {
@@ -179,6 +181,15 @@ type Channel struct {
 	canPublish *bool
 	// binaryErrorAt is when each refusal reason was last reported.
 	binaryErrorAt map[string]time.Time
+	// position is where this client is in the room's history: the position of
+	// the last message it delivered. Sent on every join, so that a reconnect
+	// gets what it missed. Forgotten by Unsubscribe: coming back later is a
+	// fresh start.
+	position string
+	// holding keeps live messages in held until the replay of what came before
+	// them has arrived.
+	holding bool
+	held    []phxFrame
 	// pendingSends are the Sends still within sendReplyGrace, by ref.
 	pendingSends map[string]pendingSend
 
@@ -239,11 +250,16 @@ func (c *Channel) CanPublish() (allowed, known bool) {
 	return *c.canPublish, true
 }
 
+// joinPayload must be called with the lock held.
 func (c *Channel) joinPayload() map[string]interface{} {
-	if c.requestedMode == "" {
-		return map[string]interface{}{}
+	payload := map[string]interface{}{"recover": nil}
+	if c.position != "" {
+		payload["recover"] = c.position
 	}
-	return map[string]interface{}{"binary_mode": string(c.requestedMode)}
+	if c.requestedMode != "" {
+		payload["binary_mode"] = string(c.requestedMode)
+	}
+	return payload
 }
 
 // Topic returns the channel's topic.
@@ -270,6 +286,8 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 	c.joinRef = &ref
 	replyCh := make(chan interface{}, 1)
 	c.replies[ref] = replyCh
+	c.holding, c.held = true, nil
+	payload := c.joinPayload()
 	c.mu.Unlock()
 
 	if err := c.sendFn(phxFrame{
@@ -277,7 +295,7 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 		Ref:     &ref,
 		Topic:   c.topic,
 		Event:   "phx_join",
-		Payload: c.joinPayload(),
+		Payload: payload,
 	}); err != nil {
 		c.mu.Lock()
 		c.state = channelErrored
@@ -318,6 +336,7 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 
 		confirmed := BinaryExclusive
 		var canPublish *bool
+		replay := false
 		if resp, ok := m["response"].(map[string]interface{}); ok {
 			if mode, ok := resp["binary_mode"].(string); ok && mode != "" {
 				confirmed = BinaryMode(mode)
@@ -325,6 +344,7 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 			if allowed, ok := resp["can_publish"].(bool); ok {
 				canPublish = &allowed
 			}
+			replay, _ = resp["replay"].(bool)
 		}
 
 		c.mu.Lock()
@@ -335,6 +355,9 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 			c.canPublish = canPublish
 		}
 		c.mu.Unlock()
+		if !replay {
+			c.releaseHeld()
+		}
 		return nil
 	}
 }
@@ -343,6 +366,8 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 func (c *Channel) Unsubscribe() error {
 	c.mu.Lock()
 	c.wantsJoin = false
+	c.position = ""
+	c.holding, c.held = false, nil
 	if c.state != channelJoined {
 		c.state = channelIdle
 		c.joinRef = nil
@@ -447,14 +472,7 @@ func (c *Channel) sendRefused(pending pendingSend, payload interface{}) {
 		reason = "unknown"
 	}
 
-	c.mu.RLock()
-	subs := append([]eventSub{}, c.handlers["send_error"]...)
-	c.mu.RUnlock()
-
-	event := SendError{Topic: c.topic, Event: pending.event, Payload: pending.payload, Reason: reason}
-	for _, sub := range subs {
-		go sub.fn(event)
-	}
+	c.emit("send_error", SendError{Topic: c.topic, Event: pending.event, Payload: pending.payload, Reason: reason})
 }
 
 // SendBinary sends a binary frame — audio, or anything else at a media rate.
@@ -629,6 +647,7 @@ func (c *Channel) socketClosed() {
 	c.joinRef = nil
 	c.confirmedMode = ""
 	c.canPublish = nil
+	c.holding, c.held = false, nil
 	replies := c.replies
 	c.replies = make(map[string]chan interface{})
 	// A refusal can no longer arrive for a send on the dead socket.
@@ -697,6 +716,26 @@ func (c *Channel) receiveBinary(event string, data []byte) {
 }
 
 func (c *Channel) receive(frame phxFrame) {
+	// Only a message the server keeps in history has a position, in Ref. A reply
+	// or a push has a JoinRef, which also tells the server's own konet:history
+	// from a broadcast someone gave that name.
+	if frame.JoinRef == nil && frame.Ref != nil {
+		c.mu.Lock()
+		if c.holding {
+			c.held = append(c.held, frame)
+			c.mu.Unlock()
+			return
+		}
+		c.position = *frame.Ref
+		c.mu.Unlock()
+		c.emit(frame.Event, frame.Payload)
+		return
+	}
+	if frame.JoinRef != nil && frame.Event == "konet:history" {
+		c.replayed(frame.Payload)
+		return
+	}
+
 	switch frame.Event {
 	case "phx_reply":
 		c.mu.Lock()
@@ -722,13 +761,69 @@ func (c *Channel) receive(frame phxFrame) {
 			c.setState(channelIdle)
 		}
 
-		c.mu.RLock()
-		subs := append([]eventSub{}, c.handlers[frame.Event]...)
-		c.mu.RUnlock()
-		for _, sub := range subs {
-			go sub.fn(frame.Payload)
+		c.emit(frame.Event, frame.Payload)
+	}
+}
+
+func (c *Channel) emit(event string, payload interface{}) {
+	c.mu.RLock()
+	subs := append([]eventSub{}, c.handlers[event]...)
+	c.mu.RUnlock()
+	for _, sub := range subs {
+		go sub.fn(payload)
+	}
+}
+
+// replayed handles the server's konet:history: what was broadcast while this
+// client was not there.
+func (c *Channel) replayed(payload interface{}) {
+	replay, _ := payload.(map[string]interface{})
+	messages, _ := replay["messages"].([]interface{})
+	recovered, _ := replay["recovered"].(bool)
+	position, _ := replay["position"].(string)
+
+	c.mu.Lock()
+	resuming := c.position != ""
+	c.position = position
+	c.mu.Unlock()
+
+	// Nothing missed is not worth an event; something lost is, even when there
+	// is nothing left to show for it.
+	if len(messages) > 0 || (resuming && !recovered) {
+		c.emit("konet:history", payload)
+	}
+	c.releaseHeld()
+}
+
+// releaseHeld delivers the live messages held back, minus those the replay
+// contained.
+func (c *Channel) releaseHeld() {
+	c.mu.Lock()
+	var release []phxFrame
+	for _, frame := range c.held {
+		if isAfter(*frame.Ref, c.position) {
+			c.position = *frame.Ref
+			release = append(release, frame)
 		}
 	}
+	c.holding, c.held = false, nil
+	c.mu.Unlock()
+
+	for _, frame := range release {
+		c.emit(frame.Event, frame.Payload)
+	}
+}
+
+// isAfter reports whether a position, "<epoch>:<number>", comes after another.
+func isAfter(position, other string) bool {
+	epoch, number, _ := strings.Cut(position, ":")
+	otherEpoch, otherNumber, _ := strings.Cut(other, ":")
+	if epoch != otherEpoch {
+		return true
+	}
+	n, _ := strconv.ParseUint(number, 10, 64)
+	o, _ := strconv.ParseUint(otherNumber, 10, 64)
+	return n > o
 }
 
 // binaryRefused reports a refused binary frame as a "binary_error" event. They
@@ -758,13 +853,9 @@ func (c *Channel) binaryRefused(payload interface{}) {
 		return
 	}
 	c.binaryErrorAt[reason] = now
-	subs := append([]eventSub{}, c.handlers["binary_error"]...)
 	c.mu.Unlock()
 
-	event := BinaryError{Topic: c.topic, Reason: reason}
-	for _, sub := range subs {
-		go sub.fn(event)
-	}
+	c.emit("binary_error", BinaryError{Topic: c.topic, Reason: reason})
 }
 
 // MarshalPayload decodes the raw payload into a typed struct.

@@ -109,14 +109,17 @@ produit. Pour revenir à la variable d'environnement, supprimer le fichier.
 | Inonder une salle de broadcasts | 60 par seconde par socket | un client ouvre plusieurs sockets |
 | Inonder de trames binaires | 120 par seconde par socket ; floor en exclusif | — |
 | Grossir un topic multiplex | `KONET_MULTIPLEX_MAX_MEMBERS` (16) | ne compte pas les topics : beaucoup de petits topics passent |
-| Mémoire de l'historique | N entrées par salle, TTL de 15 min | la taille d'une charge n'est pas bornée par Konet |
+| Mémoire de l'historique | N entrées par salle, TTL de 15 min | N × `KONET_MAX_MESSAGE_BYTES` par salle, et le nombre de salles n'est pas borné |
 | Floor gardé indéfiniment | balayage après 30 s | — |
 | Webhooks en rafale | 50 livraisons en vol, le reste abandonné | des événements se perdent |
 
-Konet ne règle pas de taille maximale de message : c'est celle de Bandit qui
-s'applique, 8 Mo par trame WebSocket (Phoenix n'en impose aucune par défaut).
-Avec l'historique actif, N messages de cette taille par salle restent en
-mémoire jusqu'au TTL.
+Un message fait au plus `KONET_MAX_MESSAGE_BYTES` (256 Ko) : refusé au-delà,
+connexion fermée au-delà de quatre fois ([SERVER.md](SERVER.md#la-taille-dun-message)).
+
+**Le jeton n'est pas écrit dans les journaux.** Phoenix journalise les paramètres de
+connexion du socket, et le jeton en est un : `filter_parameters` le masque dans
+`config.exs`. Jusqu'à la 0.7.1 il y était en clair. Un proxy inverse qui journalise
+les URL l'écrit toujours, puisqu'il voyage dans la query string.
 
 ## 7. La chaîne de publication
 

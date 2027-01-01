@@ -15,6 +15,7 @@ konet/
 │   ├── go/              github.com/raucheacho/konet/sdk/go
 │   └── python/          konet, sur PyPI — asyncio
 ├── conformance/         le même scénario joué par chaque SDK contre un vrai serveur
+├── loadtest/            générateur de charge (Go), lancé à la main
 ├── examples/live-room/  démo : front Vite (TypeScript) + agent Python dans la même salle
 ├── docs/                le site public (Nextra), en anglais
 ├── docs-internal/       ce dossier
@@ -29,6 +30,7 @@ konet/
 | `konet-cli` | Piloter **un** conteneur local, signer des clés, appeler l'API HTTP | [CLI.md](CLI.md) |
 | `sdk/*` | Parler Phoenix Channels v2 sans dépendre de la lib JS de Phoenix | [SDK.md](SDK.md) |
 | `conformance/` | Vérifier que les deux moitiés du protocole s'accordent | [TESTING.md](TESTING.md#3-la-conformance) |
+| `loadtest/` | Mesurer ce que tient un serveur, sur des usages types | [`loadtest/README.md`](../loadtest/README.md) |
 | `docs/` | La doc des utilisateurs | [INFRASTRUCTURE.md](INFRASTRUCTURE.md#7-le-site-public) |
 
 ## 2. Qui parle à qui
@@ -110,13 +112,13 @@ ne soit accepté avant que tout soit prêt.
 |---|---|---|
 | `Konet.Tables` | Crée les tables `:public` et ne fait rien d'autre | toutes |
 | `Konet.Presence` | Présence Phoenix | interne à Phoenix |
-| `Konet.Metrics` | Connexions (par moniteur du socket), débit par seconde | `:konet_metrics` (total des messages) |
+| `Konet.Metrics` | Connexions (par moniteur du socket), débit par seconde, refus, durées | `:konet_metrics` (compteurs) |
 | `Konet.ChannelRegistry` | Abonnés par salle, `channel_occupied` / `channel_vacated` | `:konet_channels` |
 | `Konet.RateLimiter` | Trois budgets : connexions, messages, trames binaires | `:konet_rl` |
 | `Konet.Floor` | Le droit exclusif d'émettre | `:konet_floor` |
 | `Konet.BinaryMode` | Le mode binaire de chaque topic, le plafond multiplex | `:konet_binary_mode` |
 | `Konet.LogBuffer` | Les 100 derniers événements de la page Logs | aucune (liste en mémoire) |
-| `Konet.History` | Les N derniers broadcasts par salle | `:konet_history` |
+| `Konet.History` | Les N derniers broadcasts par salle, numérotés ; une partition par cœur | `:konet_history` |
 | `Konet.WebhookSupervisor` | Les livraisons de webhooks, plafonnées | — |
 | `Konet.Webhooks` | Programme les reprises de webhooks | — |
 | `KonetWeb.Telemetry` | Émet `[:konet, :server]` toutes les 10 s | — |
@@ -159,18 +161,18 @@ sequenceDiagram
     SDK->>Sock: GET /socket/websocket?token=…&vsn=2.0.0
     Sock->>Sock: RateLimiter.check_connection(ip), puis Auth.verify(token)
     Sock-->>SDK: 101, ou 403 sans motif
-    SDK->>Ch: phx_join "room:lobby" {binary_mode?}
+    SDK->>Ch: phx_join "room:lobby" {recover, binary_mode?}
     Ch->>Ch: parse_binary_mode, authorize (claim channels), sender_prefix
     Ch->>BM: claim(topic, mode)
     BM-->>Ch: {:ok, mode} | mismatch | full
     Ch->>Reg: channel_joined("lobby")
     Reg->>WH: channel_occupied (premier membre)
     Ch->>WH: member_joined
-    Ch-->>SDK: ok {binary_mode, can_publish}
+    Ch-->>SDK: ok {binary_mode, can_publish, replay}
     Ch->>Pres: track(user_id, {online_at, room, role})
     Ch-->>SDK: presence_state
-    Ch->>Hist: list("lobby")
-    Ch-->>SDK: konet:history (si non vide)
+    Ch->>Hist: replay("lobby", position)
+    Ch-->>SDK: konet:history (si replay, ou si non vide pour un vieux SDK)
 ```
 
 Le détail de chaque étape : [SERVER.md](SERVER.md).

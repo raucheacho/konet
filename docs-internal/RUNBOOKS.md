@@ -134,7 +134,17 @@ L'image a été construite sans `mix assets.deploy`, ou dans un autre ordre que
 
 Le premier suspect est le log de chaque broadcast, qui passe par un seul
 GenServer. Mettre `KONET_LOG_BROADCASTS=false`. Ensuite, un topic multiplex
-trop peuplé (*n × (n − 1)* flux) : baisser `KONET_MULTIPLEX_MAX_MEMBERS`.
+trop peuplé (*n × (n − 1)* flux) : baisser `KONET_MULTIPLEX_MAX_MEMBERS`. Puis une
+salle trop peuplée : un message y coûte autant de livraisons que de membres.
+
+`/metrics` départage : `konet_run_queue` durablement au-dessus de 0, le processeur
+ne suit plus ; `konet_message_duration_seconds` qui monte seul, ce sont les salles ;
+`konet_refusals_total` qui grimpe, un client insiste (le motif dit pourquoi).
+
+### Des messages refusés par `message_too_large`
+
+Un message dépasse `KONET_MAX_MESSAGE_BYTES` (256 Ko depuis la 0.8.0 ; avant, 8 Mo).
+Mieux vaut déposer le fichier ailleurs et diffuser son URL ; sinon, monter la limite.
 
 ### Des webhooks manquent
 

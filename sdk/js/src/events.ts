@@ -22,8 +22,16 @@ export interface KonetChannelError {
 export interface KonetEvents {
   /** Who holds the floor, or `null` when it is free. `since` is in Unix milliseconds. */
   "konet:floor": { holder: string | null; since: number };
-  /** Recent broadcasts, oldest first, pushed once right after the join. */
-  "konet:history": { messages: KonetHistoryMessage[] };
+  /**
+   * Broadcasts sent while this client was not there, oldest first, when the
+   * server keeps history. Pushed once after a join, reconnects included.
+   *
+   * `recovered: true` means the client was back in time: `messages` is exactly
+   * what it missed, to append. Otherwise `messages` is everything the server
+   * still has, to replace what is displayed: on a first join, or when too much
+   * was missed. Absent from a server that cannot resume, which is the latter.
+   */
+  "konet:history": { messages: KonetHistoryMessage[]; recovered?: boolean };
   presence: PresenceUser[];
   send_error: KonetSendError;
   binary_error: KonetBinaryError;

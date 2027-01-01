@@ -55,6 +55,15 @@ class KonetRequestError(RuntimeError):
         super().__init__(message)
 
 
+def _is_after(position: str, other: str | None) -> bool:
+    """Whether a position, ``"<epoch>:<number>"``, comes after another."""
+    if other is None:
+        return True
+    epoch, _, number = position.partition(":")
+    other_epoch, _, other_number = other.partition(":")
+    return epoch != other_epoch or int(number) > int(other_number)
+
+
 class Channel:
     def __init__(
         self,
@@ -91,6 +100,14 @@ class Channel:
         # unsubscribe(), so a channel the caller deliberately left is never
         # silently re-joined.
         self._wants_join = False
+        # Where this client is in the room's history: the position of the last
+        # message it delivered. Sent on every join, so that a reconnect gets what
+        # it missed. Forgotten by unsubscribe(): coming back later is a fresh
+        # start.
+        self._position: str | None = None
+        # Live messages received before the replay of what came before them. None
+        # when there is nothing to wait for.
+        self._held: list[list] | None = None
         # When each binary refusal reason was last reported (monotonic seconds).
         self._binary_error_at: dict[str, float] = {}
         # The sends still within _SEND_REPLY_GRACE, by ref: (event, payload, timer).
@@ -116,9 +133,10 @@ class Channel:
         return self._can_publish
 
     def _join_payload(self) -> dict:
-        if self.requested_binary_mode is None:
-            return {}
-        return {"binary_mode": self.requested_binary_mode}
+        payload: dict = {"recover": self._position}
+        if self.requested_binary_mode is not None:
+            payload["binary_mode"] = self.requested_binary_mode
+        return payload
 
     async def subscribe(self) -> None:
         self._wants_join = True
@@ -129,6 +147,7 @@ class Channel:
         self._state = "joining"
         ref = self._next_ref()
         self._join_ref = ref
+        self._held = []
 
         loop = asyncio.get_running_loop()
         fut: asyncio.Future = loop.create_future()
@@ -159,8 +178,11 @@ class Channel:
             self._binary_mode = mode or "exclusive"
             allowed = response.get("can_publish") if isinstance(response, dict) else None
             self._can_publish = allowed if isinstance(allowed, bool) else None
+            if not (isinstance(response, dict) and response.get("replay")):
+                self._release_held()
         else:
             self._state = "errored"
+            self._held = None
             # _wants_join stays set: a rejection is often a stale or expired
             # token, and the next reconnect should try again with whatever
             # token the client holds by then.
@@ -168,6 +190,8 @@ class Channel:
 
     async def unsubscribe(self) -> None:
         self._wants_join = False
+        self._position = None
+        self._held = None
 
         if self._state != "joined":
             self._state = "idle"
@@ -196,7 +220,7 @@ class Channel:
         """Broadcast an event to every member, the sender included.
 
         The server does not acknowledge it. A refusal (``"rate_limited"``,
-        ``"publish_denied"``) is reported as a ``"send_error"`` event carrying
+        ``"publish_denied"``, ``"message_too_large"``) is reported as a ``"send_error"`` event carrying
         ``{"topic", "event", "payload", "reason"}``.
         """
         if self._state != "joined":
@@ -324,6 +348,7 @@ class Channel:
         self._join_ref = None
         self._binary_mode = None
         self._can_publish = None
+        self._held = None
 
         # Anything waiting on a reply will never get one: the socket that
         # carried the request is gone. Fail them rather than let them sit until
@@ -376,11 +401,10 @@ class Channel:
         reason = (response.get("reason") if isinstance(response, dict) else None) or "unknown"
 
         event, body, _timer = sent
-        error = {"topic": self.topic, "event": event, "payload": body, "reason": reason}
-        for handler in list(self._handlers.get("send_error", [])):
-            result = handler(error)
-            if asyncio.iscoroutine(result):
-                asyncio.create_task(result)
+        self._emit(
+            "send_error",
+            {"topic": self.topic, "event": event, "payload": body, "reason": reason},
+        )
 
     def _binary_refused(self, payload: Any) -> None:
         """Report a refused binary frame as a ``"binary_error"`` event.
@@ -402,15 +426,25 @@ class Channel:
             return
         self._binary_error_at[reason] = now
 
-        error = {"topic": self.topic, "reason": reason}
-        for handler in list(self._handlers.get("binary_error", [])):
-            result = handler(error)
-            if asyncio.iscoroutine(result):
-                asyncio.create_task(result)
+        self._emit("binary_error", {"topic": self.topic, "reason": reason})
 
     def _receive(self, frame: list) -> None:
         """Called by the client when a message arrives for this topic."""
-        _join_ref, ref, _topic, event, payload = frame
+        join_ref, ref, _topic, event, payload = frame
+
+        # Only a message the server keeps in history has a position, in ref. A
+        # reply or a push has a join_ref, which also tells the server's own
+        # konet:history from a broadcast someone gave that name.
+        if join_ref is None and ref is not None:
+            if self._held is not None:
+                self._held.append(frame)
+            else:
+                self._position = ref
+                self._emit(event, payload)
+            return
+        if join_ref is not None and event == "konet:history":
+            self._replayed(payload)
+            return
 
         if event == "phx_reply":
             fut = self._reply_futures.pop(ref, None)
@@ -429,7 +463,29 @@ class Channel:
         elif event == "phx_close":
             self._state = "idle"
 
+        self._emit(event, payload)
+
+    def _emit(self, event: str, payload: Any) -> None:
         for handler in list(self._handlers.get(event, [])):
             result = handler(payload)
             if asyncio.iscoroutine(result):
                 asyncio.create_task(result)
+
+    def _replayed(self, replay: dict) -> None:
+        """What was broadcast while this client was not there."""
+        resuming = self._position is not None
+        self._position = replay.get("position")
+
+        # Nothing missed is not worth an event; something lost is, even when
+        # there is nothing left to show for it.
+        if replay.get("messages") or (resuming and not replay.get("recovered")):
+            self._emit("konet:history", replay)
+        self._release_held()
+
+    def _release_held(self) -> None:
+        """Deliver the live messages held back, minus those the replay contained."""
+        held, self._held = self._held or [], None
+        for _join_ref, ref, _topic, event, payload in held:
+            if _is_after(ref, self._position):
+                self._position = ref
+                self._emit(event, payload)

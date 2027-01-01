@@ -1,0 +1,57 @@
+---
+description: "How many connections and messages per second one Konet server holds, measured, and how to load test your own machine."
+---
+
+# Capacity
+
+One server handles far more than most applications need. These are measurements,
+not promises: run the same test on your machine before you size anything.
+
+## Measurements
+
+Apple M1 Pro laptop (10 cores, 16 GB), server and load generator **sharing the
+machine**, over the loopback interface, 5 seconds per run. The generator takes a
+good part of the CPU, and there is no network in these latencies.
+
+| Scenario | Connections | Received | Delivered | p50 | p95 | p99 |
+|----------|---:|---:|---:|---:|---:|---:|
+| Live map: rooms of 50, one position a second each | 1,000 | 1,000/s | 50,000/s | 2.3 ms | 4.9 ms | 7.7 ms |
+| Live map, twice as many | 2,000 | 2,000/s | 100,000/s | 4.1 ms | 6.9 ms | 11 ms |
+| Game: rooms of 8, 20 updates a second each | 800 | 16,000/s | 128,000/s | 1.8 ms | 12 ms | 17 ms |
+| Push-to-talk: rooms of 10, one talker, 50 frames a second | 2,000 | 9,900/s | 89,000/s | 0.3 ms | 0.7 ms | 2.3 ms |
+| Call: rooms of 4, everyone talks, 50 frames a second | 400 | 20,000/s | 60,000/s | 0.2 ms | 0.3 ms | 1 ms |
+| Event: one room of 1,000, sent to while everybody joins | 1,000 | 10/s | 10,000/s | 11 ms | 18 ms | 20 ms |
+
+No message was lost in any of them. Latency is the whole trip, from one client's
+`send()` to another client's handler.
+
+5,000 idle connections take about 290 MB, so roughly **60 KB per connection**.
+
+## What Costs
+
+**Deliveries, not messages.** A message to a room of 50 is 50 deliveries. Splitting
+an audience into rooms is the best optimization there is: give a map one room per
+area or per team rather than one for everybody.
+
+**The log of every broadcast.** Set `KONET_LOG_BROADCASTS=false` under load: the
+measurements above do.
+
+## Test Yours
+
+The load generator is in the repository, and needs Go:
+
+```bash
+git clone https://github.com/raucheacho/konet && cd konet/loadtest
+KONET_JWT_SECRET=<the server's secret> go run . \
+  -url wss://konet.example.com/socket -scenario map -clients 1000
+```
+
+`-scenario` is `idle`, `map`, `game`, `voice`, `call` or `event`. Run it from
+another machine than the server, against a server nobody uses: raise
+`KONET_CONN_RATE_LIMIT`, `KONET_RATE_LIMIT` and `KONET_RATE_LIMIT_BINARY` first,
+or the limits are what you will measure.
+
+## One Node
+
+A Konet server runs alone: two instances behind a load balancer do not share their
+rooms. Growing means a bigger machine, or one server per tenant or region.

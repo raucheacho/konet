@@ -35,6 +35,7 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
 | 17 | Le CLI couvre toutes les variables du serveur, garanti par un test | Solide (décidé le 2026-12-09) |
 | 18 | L'IP du client lue par la droite de `X-Forwarded-For` | Solide (décidé le 2026-12-09) |
 | 19 | Pas de budget pour le broadcast HTTP | Solide |
+| 20 | Reprise après coupure : position dans `ref`, reprise demandée par le client | Solide (décidé le 2027-01-01) |
 
 ## 2. Les décisions
 
@@ -73,6 +74,10 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
   autorité ».
 - **Limites** : la montée en charge est verticale ; deux instances donneraient
   le même floor à deux personnes.
+- **Mesuré** (2027-01-01, `loadtest/`) : 100 000 messages livrés par seconde à 2 000
+  clients, p99 de 11 ms, sur un portable partagé avec le générateur ; environ 60 Ko
+  par connexion ([Capacity](../docs/pages/server/capacity.mdx)). Le nœud unique
+  n'est donc pas le premier mur : décidé de ne pas faire de cluster pour l'instant.
 - **Quand y revenir** : quand un VPS plus gros ne suffit plus, ou quand une
   coupure pendant un déploiement devient inacceptable.
 
@@ -253,3 +258,18 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
   et elle permet déjà tout le reste ; limiter un backend de confiance perdrait
   ses messages sans bruit.
 - **Quand y revenir** : si des clés service sont un jour données à des tiers.
+
+### 20. Reprise après coupure : position dans `ref`, demandée par le client
+
+- **Constat** : le serveur numérote les messages gardés ; la position voyage dans le
+  champ `ref` de la trame, nul jusque-là sur un broadcast ; le client la renvoie au
+  join.
+- **Raison** : seul le client sait ce qu'il a reçu, un serveur croit livrées les
+  trames parties dans une connexion morte. La position n'est pas dans la charge, qui
+  reste exactement celle de l'émetteur, et un ancien SDK ignore `ref` : rien ne casse.
+  Les messages manqués arrivent par `konet:history` et non comme des événements
+  ordinaires : une application qui l'écoutait déjà en profite sans changer, et
+  `recovered` lui dit s'il faut ajouter ou remplacer.
+- **Limites** : ne dépasse pas le tampon ni un redémarrage ; actif seulement avec
+  `KONET_HISTORY_LIMIT`. Les trames binaires ne sont pas reprises.
+- **Alternatives** : Centrifugo rejoue les messages manqués comme du direct.

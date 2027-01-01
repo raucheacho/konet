@@ -158,8 +158,8 @@ The channel stays errored, and is joined again on the next reconnect. A refused
 the client keeps reconnecting with backoff and reports `failed` through
 `onStatus` once `maxReconnectAttempts` are used up.
 
-Konet acknowledges a broadcast only when it **refuses** it — rate limiting, an
-unsupported payload. There is no ack on success, so `send()` stays
+Konet acknowledges a broadcast only when it **refuses** it — rate limiting, a
+message too large, an unsupported payload. There is no ack on success, so `send()` stays
 fire-and-forget rather than returning a promise that could never settle.
 Refusals surface per call and per channel:
 
@@ -183,6 +183,21 @@ interface KonetSendError {
 This matters most on high-frequency streams, where the server's per-socket rate
 limit is otherwise reached silently. Raise it with `KONET_RATE_LIMIT` on the
 server if you see `rate_limited` under normal load.
+
+## Recovery After a Cut
+
+When the server keeps [history](/reference/channels#history-replay), a client that
+reconnects receives what it missed, through the same event as a late joiner:
+
+```ts
+channel.on('konet:history', ({ messages, recovered }) => {
+  if (!recovered) clearFeed()
+  for (const { event, payload } of messages) show(event, payload)
+})
+```
+
+See [Recovering From a Lost Connection](/reference/channels#recovering-from-a-lost-connection)
+for what `recovered: false` means.
 
 ## Listen-Only Channels
 
@@ -241,7 +256,7 @@ at most once per reason per second:
 
 ```ts
 channel.on('binary_error', ({ reason }) => {
-  // reason: 'floor_required' | 'publish_denied' | 'rate_limited'
+  // reason: 'floor_required' | 'publish_denied' | 'message_too_large' | 'rate_limited'
 })
 ```
 

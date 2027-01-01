@@ -24,12 +24,17 @@ defmodule KonetWeb.UserSocket do
        # fetch, not get: an absent claim leaves sending open, a null one closes it.
        |> assign(:publish, Map.fetch(claims, "publish"))}
     else
-      {:error, :rate_limited} -> {:error, %{reason: "rate_limited"}}
-      _ -> {:error, %{reason: "unauthorized"}}
+      {:error, :rate_limited} -> refuse("rate_limited")
+      _ -> refuse("unauthorized")
     end
   end
 
-  def connect(_params, _socket, _connect_info), do: {:error, %{reason: "token_required"}}
+  def connect(_params, _socket, _connect_info), do: refuse("token_required")
+
+  defp refuse(reason) do
+    Konet.Metrics.refused(:connect, reason)
+    {:error, %{reason: reason}}
+  end
 
   @impl true
   def id(socket), do: "user_socket:#{socket.assigns.socket_id}"

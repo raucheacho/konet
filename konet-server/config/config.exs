@@ -36,6 +36,9 @@ config :logger, :console,
 
 config :phoenix, :json_library, Jason
 
+# The socket's connection parameters are logged, and the token is one of them.
+config :phoenix, :filter_parameters, ["password", "token"]
+
 config :esbuild,
   version: "0.21.5",
   konet: [

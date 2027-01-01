@@ -41,6 +41,7 @@ onto the same variables when it starts the container.
 |----------|---------|-------------|
 | `KONET_RATE_LIMIT` | `60` | Max broadcasts per second per socket |
 | `KONET_RATE_LIMIT_BINARY` | `120` | Max binary frames per second per socket. Separate from the message budget because binary arrives at a media rate — 20 ms audio frames are 50 per second on their own |
+| `KONET_MAX_MESSAGE_BYTES` | `262144` | Largest message, JSON or binary. Over it a message is refused with `message_too_large`; over four times it the connection is closed. See [Message Size](/reference/channels#message-size) |
 | `KONET_FLOOR_MAX_HOLD_MS` | `30000` | How long one client may hold a topic's floor before it is swept (checked every 5 s). Guards against a client that takes the floor and never releases it |
 | `KONET_CONN_RATE_LIMIT` | `200` | Max new connections per minute per IP |
 | `KONET_LOGIN_RATE_LIMIT` | `10` | Max Studio sign-in attempts per minute per IP. Over it, `/studio/login` answers `429` |
@@ -50,7 +51,7 @@ onto the same variables when it starts the container.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `KONET_HISTORY_LIMIT` | `0` | Keep the last N broadcasts per room and replay them to late joiners as a `konet:history` event. `0` disables. In-memory only — cleared on restart |
+| `KONET_HISTORY_LIMIT` | `0` | Keep the last N broadcasts per room, replay them to late joiners and give a client back from a lost connection [what it missed](/reference/channels#recovering-from-a-lost-connection). `0` disables. In-memory only — cleared on restart |
 | `KONET_HISTORY_TTL` | `900` | Seconds a room's replay buffer outlives its last message (swept every minute) |
 | `KONET_LOG_BROADCASTS` | `true` | Log every accepted broadcast to the Studio Logs page. `false` for high-throughput deployments; join/leave and floor entries are kept |
 | `KONET_WEBHOOK_URL` | unset | POST [webhook events](#webhooks) to this URL. Unset disables webhooks |
@@ -89,6 +90,7 @@ password = ""                       # empty = no Studio login in local dev
 messages_per_second = 0             # KONET_RATE_LIMIT
 connections_per_minute = 0          # KONET_CONN_RATE_LIMIT
 binary_per_second = 0               # KONET_RATE_LIMIT_BINARY
+# max_message_bytes = 0             # KONET_MAX_MESSAGE_BYTES
 # logins_per_minute = 0             # KONET_LOGIN_RATE_LIMIT
 # floor_max_hold_ms = 0             # KONET_FLOOR_MAX_HOLD_MS
 # multiplex_max_members = 16        # KONET_MULTIPLEX_MAX_MEMBERS (unset = default, 0 = no ceiling)
@@ -173,13 +175,31 @@ pending when the server restarts are lost.
 ## Monitoring
 
 `GET /metrics` (service-key Bearer auth) exposes Prometheus text format:
-connections, active channels, messages total, messages/sec, uptime. Point a
+connections, active channels, messages total, messages/sec, refusals, message
+durations, memory, uptime. Point a
 Prometheus scrape job at it with `bearer_token` set to your service key.
 `GET /api/metrics` returns the same numbers as JSON, and `GET /api/health`
 (public) the connection count and uptime — see [API Reference](/reference#http).
 
 `messages_total` counts messages received by the server — a broadcast to a room
 of 100 counts once, not 100 times.
+
+Three queries worth a graph or an alert:
+
+```promql
+# 99% of messages are checked and handed to every member within this time
+histogram_quantile(0.99, sum by (le, kind) (rate(konet_message_duration_seconds_bucket[5m])))
+
+# what is being refused, and why
+sum by (on, reason) (rate(konet_refusals_total[5m]))
+
+# above 0 for long: the CPU no longer keeps up
+konet_run_queue
+```
+
+The duration stops when the message is handed to the connections: the network
+is not in it. To measure a whole trip, or what your machine can hold, see
+[Capacity](/server/capacity).
 
 ## Production Checklist
 

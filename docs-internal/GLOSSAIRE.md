@@ -17,8 +17,9 @@ nouveau s'ajoute dans la section qui lui correspond.
 | **Ref / join_ref** | Les deux identifiants d'une trame Phoenix : `ref` pour la réponse, `join_ref` pour le join auquel elle appartient. Les trames binaires des SDK ont une ref préfixée par `b`. |
 | **Battement (heartbeat)** | La trame envoyée sur le topic `phoenix` toutes les 30 s. Sa réponse est la preuve de vie du socket. |
 | **Historique (history)** | Le tampon de rejeu : les N derniers broadcasts d'une salle, poussés au join en `konet:history`. En mémoire, éteint par défaut. |
-| **Présence** | Qui est dans une salle, par `Phoenix.Presence`, clé = `user_id`, une méta par connexion. |
-| **`presence_state` / `presence_diff`** | L'état complet poussé au join, puis les arrivées et départs. |
+| **Position** | `<époque>:<numéro>` d'un message gardé dans sa salle ; ce qu'un client renvoie pour reprendre. L'époque change quand la numérotation repart de zéro. |
+| **Présence** | Qui est dans une salle, par `Phoenix.Tracker`, clé = `user_id`, une méta par connexion. |
+| **`presence_state` / `presence_diff`** | L'état complet poussé au join, puis les arrivées et départs, groupés par 50 ms. |
 
 ## Le binaire
 

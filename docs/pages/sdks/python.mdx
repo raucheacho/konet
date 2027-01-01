@@ -80,6 +80,22 @@ raises.
 channel.on("send_error", lambda e: print("dropped", e["event"], e["reason"]))
 ```
 
+## Recovery After a Cut
+
+When the server keeps [history](/reference/channels#history-replay), a client that
+reconnects receives what it missed, through the same event as a late joiner:
+
+```python
+def on_history(replay):
+    if not replay["recovered"]:
+        feed.clear()
+    feed.extend(replay["messages"])
+
+channel.on("konet:history", on_history)
+```
+
+See [Recovering From a Lost Connection](/reference/channels#recovering-from-a-lost-connection).
+
 ## Testing
 
 ```bash
@@ -142,7 +158,7 @@ A refused frame — no floor, no right to send, or over the rate limit — is re
 at most once per reason per second:
 
 ```python
-channel.on("binary_error", lambda error: print(error["reason"]))  # "floor_required" | "publish_denied" | "rate_limited"
+channel.on("binary_error", lambda error: print(error["reason"]))  # "floor_required" | "publish_denied" | "message_too_large" | "rate_limited"
 ```
 
 For a call, where both sides send at once, join in multiplex mode: there is no
