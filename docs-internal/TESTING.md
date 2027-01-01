@@ -91,6 +91,7 @@ le garde-fou : ne pas le supprimer pour faire passer un changement.
 | Une copie de la présence de tout le serveur à chaque join | `presence_test.exs` |
 | Une trame par arrivée et par membre quand une salle se remplit | `presence_test.exs` |
 | Un membre se faisait passer pour le serveur (`phx_close`, `konet:floor`) | `room_channel_test.exs`, étape 29 |
+| `ReturnType<KonetClient["channel"]>` donnait un canal sans aucun événement (0.8.0) | `types.test.ts`, par `npm run typecheck` |
 | Limite de 1 024 fichiers ouverts dans le conteneur : tous les clients coupés vers 1 000 | `rel/env.sh.eex` ; aucun test automatique, voir `loadtest/` avec `-clients 3000` contre l'image |
 | Un `payload` qui n'est pas un objet faisait tomber le canal | `room_channel_test.exs` |
 | Récursion sans fin dans `Floor.acquire` sous contention | `floor_test.exs` |

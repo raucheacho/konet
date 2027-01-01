@@ -137,6 +137,13 @@ export class KonetClient {
    */
   channel<Events extends object = UntypedEvents>(
     topic: string,
+    options?: ChannelOptions
+  ): Channel<Events>;
+  // Last, for `ReturnType<KonetClient["channel"]>`: TypeScript reads it from the
+  // last overload, and would turn `Events` into `object`, which has no event.
+  channel(topic: string, options?: ChannelOptions): Channel;
+  channel<Events extends object>(
+    topic: string,
     options: ChannelOptions = {}
   ): Channel<Events> {
     const existing = this.channels.get(topic);
