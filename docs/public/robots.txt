@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://konet.raucheacho.com/sitemap.xml

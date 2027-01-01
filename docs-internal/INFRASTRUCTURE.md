@@ -182,5 +182,17 @@ annuler celui en cours. Deux détails tiennent la publication debout :
 - **`out/.nojekyll`** : Nextra produit `_next/`, et Jekyll ignore les dossiers
   qui commencent par `_`.
 
+Le référencement tient en quatre points :
+
+- chaque page porte une `description` dans son en-tête MDX, à écrire pour toute
+  nouvelle page ;
+- `theme.config.tsx` ajoute l'URL canonique, l'image de partage (`og.png`) et
+  les données structurées de l'accueil. Le domaine est dans `docs/site.ts` et
+  dans `docs/public/robots.txt` ;
+- `scripts/sitemap.mjs` écrit `out/sitemap.xml` à la fin du build, à partir des
+  URL canoniques : une page sans URL canonique fait échouer le build ;
+- Cloudflare ajoute ses propres règles devant notre `robots.txt` : les moteurs
+  de recherche passent, les robots d'entraînement d'IA sont refusés.
+
 La recherche est celle de Nextra, dans le navigateur ; pas d'analytics. Le
 thème est dans `docs/theme.config.tsx` et `docs/styles.css`.

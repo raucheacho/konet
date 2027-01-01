@@ -1,4 +1,9 @@
-import { Cards, Card } from 'nextra/components'
+---
+description: "Official Konet SDKs for JavaScript, TypeScript, React Native, Go and Python: connect, join a channel, send and receive realtime events."
+---
+
+import { Cards } from 'nextra/components'
+import { LinkCard } from '@/components/link-card'
 
 # SDKs
 
@@ -15,18 +20,18 @@ All SDKs share the same mental model:
 ## Installation
 
 <Cards>
-  <Card title="JavaScript" href="/sdks/javascript">
+  <LinkCard title="JavaScript" href="/sdks/javascript">
     <code>npm install @raucheacho/konet-js</code>
-  </Card>
-  <Card title="React Native" href="/sdks/react-native">
+  </LinkCard>
+  <LinkCard title="React Native" href="/sdks/react-native">
     <code>npm install @raucheacho/konet-rn</code>
-  </Card>
-  <Card title="Go" href="/sdks/go">
+  </LinkCard>
+  <LinkCard title="Go" href="/sdks/go">
     <code>go get github.com/raucheacho/konet/sdk/go</code>
-  </Card>
-  <Card title="Python" href="/sdks/python">
+  </LinkCard>
+  <LinkCard title="Python" href="/sdks/python">
     <code>pip install konet</code>
-  </Card>
+  </LinkCard>
 </Cards>
 
 React Native is a thin layer over the JavaScript core — same API, plus

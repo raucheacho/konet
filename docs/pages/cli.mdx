@@ -1,3 +1,7 @@
+---
+description: "Install and use the Konet CLI to start, configure, inspect and upgrade a self-hosted realtime server from the terminal."
+---
+
 # CLI
 
 The Konet CLI is a single Go binary that manages the lifecycle of the Konet Server container.
@@ -28,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/raucheacho/konet/main/install.sh | 
 | Variable | Purpose |
 |----------|---------|
 | `KONET_INSTALL_DIR` | Where to put the binary (default `~/.local/bin`) |
-| `KONET_VERSION` | Version to install, e.g. `v0.6.0` (default: latest) |
+| `KONET_VERSION` | Version to install, e.g. `v0.7.1` (default: latest) |
 | `KONET_SKIP_CHECKSUM` | `1` to install without verifying the archive. Without it, an archive that cannot be verified — no checksums file, no entry for it, no sha256 tool — is refused |
 
 The script refuses to run when Homebrew or Scoop already manages `konet`.
@@ -37,7 +41,7 @@ Every release archive also carries a build provenance attestation, so you can
 check it was built by this repository's release workflow:
 
 ```bash
-gh attestation verify konet_0.6.0_linux_amd64.tar.gz --repo raucheacho/konet
+gh attestation verify konet_0.7.1_linux_amd64.tar.gz --repo raucheacho/konet
 ```
 
 Or build from source:
