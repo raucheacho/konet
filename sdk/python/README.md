@@ -45,6 +45,13 @@ off = client.on_status(lambda status: print(status.state))
 
 The client reconnects on its own and re-joins every channel you subscribed to.
 
+## Listen-only channels
+
+`channel.can_publish` is `False` when the client's token may only listen to the
+room, and `None` when unknown (not joined, or a server older than 0.8.0). Sending
+anyway is refused with `publish_denied`. Details:
+[listen-only tokens](https://konet.raucheacho.com/reference/authentication#listen-only-tokens).
+
 ## Binary frames
 
 For audio or anything else at a media rate. Each topic runs one of two modes,
@@ -65,7 +72,7 @@ await call.subscribe()
 call.on_binary_from("a", lambda data, sender: ...)
 await call.send_binary("a", frame)
 
-# A refused frame (no floor, rate limited), at most once per reason per second.
+# A refused frame (no floor, no right to send, rate limited), at most once per reason per second.
 call.on("binary_error", lambda e: print(e["reason"]))
 ```
 

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -256,7 +257,64 @@ func main() {
 
 	multiplex(ctx, url, token, a, b, room+"-call", opts)
 
+	if tokenListener := os.Getenv("KONET_TOKEN_LISTENER"); tokenListener != "" {
+		listener(ctx, url, tokenListener, chA, room, opts)
+	} else {
+		fmt.Println("SKIP 23-26 KONET_TOKEN_LISTENER is not set")
+	}
+
 	finish()
+}
+
+// listener covers steps 23–26: a token whose "publish" claim is empty listens
+// and never sends.
+func listener(ctx context.Context, url, token string, speaker *konet.Channel, room string, opts konet.ClientOptions) {
+	client := konet.New(url, token, opts)
+	if err := client.Connect(ctx); err != nil {
+		fail(23, "the join reply tells who may publish", err.Error())
+		return
+	}
+	defer client.Disconnect()
+
+	ear := client.Channel(room)
+	joinCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := ear.Subscribe(joinCtx); err != nil {
+		fail(23, "the join reply tells who may publish", err.Error())
+		return
+	}
+	earCan, earKnown := ear.CanPublish()
+	speakerCan, speakerKnown := speaker.CanPublish()
+	check(23, "the join reply tells who may publish",
+		earKnown && !earCan && speakerKnown && speakerCan,
+		fmt.Sprintf("listener=%v/%v speaker=%v/%v", earCan, earKnown, speakerCan, speakerKnown))
+
+	leaked, sendError := newWaiter(), newWaiter()
+	speaker.On("conf:denied", func(p any) { leaked.deliver(p) })
+	ear.On("send_error", func(p any) { sendError.deliver(p) })
+	_ = ear.Send("conf:denied", map[string]any{})
+	got, _ := sendError.wait(2 * time.Second)
+	refused, _ := got.(konet.SendError)
+	_, relayed := leaked.wait(300 * time.Millisecond)
+	check(24, "a listener's broadcast is refused and not relayed",
+		refused.Reason == "publish_denied" && !relayed, fmt.Sprintf("refusal=%+v relayed=%v", got, relayed))
+
+	binaryError := newWaiter()
+	ear.On("binary_error", func(p any) { binaryError.deliver(p) })
+	_, err := ear.AcquireFloor(ctx)
+	var floor *konet.RequestError
+	floorDenied := errors.As(err, &floor) && floor.Reason == "publish_denied"
+	_ = ear.SendBinary("audio", []byte{1})
+	gotFrame, _ := binaryError.wait(2 * time.Second)
+	frame, _ := gotFrame.(konet.BinaryError)
+	check(25, "a listener gets neither the floor nor binary frames through",
+		floorDenied && frame.Reason == "publish_denied", fmt.Sprintf("floor=%v binary=%+v", err, gotFrame))
+
+	heard := newWaiter()
+	ear.On("conf:to-listener", func(p any) { heard.deliver(p) })
+	_ = speaker.Send("conf:to-listener", map[string]any{"ok": true})
+	_, ok := heard.wait(3 * time.Second)
+	check(26, "a listener still receives", ok, "nothing received")
 }
 
 // multiplex covers steps 16–19: both send at once, there is no floor, and the

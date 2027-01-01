@@ -49,8 +49,8 @@ when enabled, and relays it to **every** member of the room — including you.
 Filter your own messages out by an id you put in the payload if you do not want
 them back.
 
-An accepted broadcast is not acknowledged; only a refusal (`rate_limited`) gets
-a reply, which the JavaScript SDK reports as a `send_error` event.
+An accepted broadcast is not acknowledged; only a refusal (`rate_limited`,
+`publish_denied`) gets a reply, which the SDKs report as a `send_error` event.
 
 Your backend can broadcast too, without a socket: `POST /api/broadcast` with the
 service key — see [API Reference](/reference#post-apibroadcast).
@@ -81,8 +81,14 @@ To make a channel private, mint the client's token with a `channels` claim (see 
 { "status": "error", "response": { "reason": "unauthorized" } }
 ```
 
-The claim controls who may **join**. Once joined, any member may broadcast to the
-room.
+`channels` controls who may **join**. Once joined, any member may broadcast to
+the room, unless its token carries a `publish` claim that leaves the topic out —
+see [Listen-Only Tokens](/reference/authentication#listen-only-tokens). The join
+reply tells the client, as `channel.canPublish`:
+
+```json
+{ "status": "ok", "response": { "binary_mode": "exclusive", "can_publish": false } }
+```
 
 ## History Replay
 

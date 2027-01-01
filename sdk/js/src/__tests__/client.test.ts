@@ -367,6 +367,38 @@ describe("presence", () => {
   });
 });
 
+describe("publish right", () => {
+  it("is unknown with a server that does not report it, not refused", async () => {
+    const { channel } = await connectAndJoin();
+    expect(channel.canPublish).toBeNull();
+  });
+
+  it("follows the join reply, and is forgotten when the socket drops", async () => {
+    const client = new KonetClient("ws://localhost:4000/socket", { token: "kt_test" });
+    client.connect();
+    const socket = MockWebSocket.last();
+    const channel = client.channel("room:news");
+    const joined = channel.subscribe();
+    expect(channel.canPublish).toBeNull();
+
+    socket.open();
+    replyTo(socket, socket.lastFrameOf("phx_join")!, "ok", { can_publish: false });
+    await joined;
+    expect(channel.canPublish).toBe(false);
+
+    socket.drop();
+    expect(channel.canPublish).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const socket2 = MockWebSocket.last();
+    socket2.open();
+    replyTo(socket2, socket2.lastFrameOf("phx_join")!, "ok", { can_publish: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(channel.canPublish).toBe(true);
+
+    client.disconnect();
+  });
+});
+
 describe("binary mode", () => {
   it("leaves the join payload empty by default and reads an old server as exclusive", async () => {
     const { channel, join } = await connectAndJoin();

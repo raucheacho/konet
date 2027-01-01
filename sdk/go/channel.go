@@ -44,7 +44,8 @@ func WithBinaryMode(mode BinaryMode) ChannelOption {
 
 // BinaryError is the payload of a channel's "binary_error" event: the server
 // refused binary frames, for Reason — "floor_required" (exclusive topic, floor
-// not held) or "rate_limited". Reported at most once per reason per second.
+// not held), "publish_denied" (the token may not send on this topic) or
+// "rate_limited". Reported at most once per reason per second.
 // Register for it with On("binary_error", …).
 type BinaryError struct {
 	Topic  string
@@ -75,7 +76,7 @@ type RequestError struct {
 	// Event is the request that was refused, e.g. "konet:floor_acquire".
 	Event string
 	// Reason is the server's reason: "floor_held", "not_holder",
-	// "floor_disabled"…
+	// "floor_disabled", "publish_denied"…
 	Reason string
 	// Holder is who holds the floor, when Reason is "floor_held".
 	Holder string
@@ -89,8 +90,8 @@ func (e *RequestError) Error() string {
 }
 
 // SendError is the payload of a channel's "send_error" event: the server
-// refused a Send, for Reason — "rate_limited". Register for it with
-// On("send_error", …). A Send the server accepts gets no reply at all, so this
+// refused a Send, for Reason — "rate_limited" or "publish_denied". Register for
+// it with On("send_error", …). A Send the server accepts gets no reply at all, so this
 // is the only way to learn that one was dropped.
 type SendError struct {
 	Topic string
@@ -174,6 +175,8 @@ type Channel struct {
 	requestedMode BinaryMode
 	// confirmedMode is what the server said at the last successful join.
 	confirmedMode BinaryMode
+	// canPublish is the right to send reported by that join; nil when unknown.
+	canPublish *bool
 	// binaryErrorAt is when each refusal reason was last reported.
 	binaryErrorAt map[string]time.Time
 	// pendingSends are the Sends still within sendReplyGrace, by ref.
@@ -221,6 +224,19 @@ func (c *Channel) BinaryMode() BinaryMode {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.confirmedMode
+}
+
+// CanPublish reports whether this client may send on the topic, from its token's
+// "publish" claim. known is false until the channel is joined, and with a server
+// older than the claim, which lets every member send: treat the client as a
+// listener only when known is true and allowed is false.
+func (c *Channel) CanPublish() (allowed, known bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.canPublish == nil {
+		return false, false
+	}
+	return *c.canPublish, true
 }
 
 func (c *Channel) joinPayload() map[string]interface{} {
@@ -301,9 +317,13 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 		}
 
 		confirmed := BinaryExclusive
+		var canPublish *bool
 		if resp, ok := m["response"].(map[string]interface{}); ok {
 			if mode, ok := resp["binary_mode"].(string); ok && mode != "" {
 				confirmed = BinaryMode(mode)
+			}
+			if allowed, ok := resp["can_publish"].(bool); ok {
+				canPublish = &allowed
 			}
 		}
 
@@ -312,6 +332,7 @@ func (c *Channel) Subscribe(ctx context.Context) error {
 		if c.joinRef != nil && *c.joinRef == ref {
 			c.state = channelJoined
 			c.confirmedMode = confirmed
+			c.canPublish = canPublish
 		}
 		c.mu.Unlock()
 		return nil
@@ -366,7 +387,7 @@ func (c *Channel) On(event string, handler EventHandler) func() {
 
 // Send broadcasts an event to all channel subscribers via the server, the
 // sender included. The server does not acknowledge it; a refusal
-// ("rate_limited") is reported as a "send_error" event carrying a SendError.
+// ("rate_limited", "publish_denied") is reported as a "send_error" event carrying a SendError.
 func (c *Channel) Send(event string, payload interface{}) error {
 	c.mu.RLock()
 	state := c.state
@@ -607,6 +628,7 @@ func (c *Channel) socketClosed() {
 	}
 	c.joinRef = nil
 	c.confirmedMode = ""
+	c.canPublish = nil
 	replies := c.replies
 	c.replies = make(map[string]chan interface{})
 	// A refusal can no longer arrive for a send on the dead socket.

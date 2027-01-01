@@ -68,6 +68,7 @@ Ce que la poignée de main pose sur le socket, et qui s'en sert :
 | `:role` | claim `role`, sinon `"anon"` | métadonnée de présence seulement |
 | `:socket_id` | 16 octets aléatoires, en hex | clé des budgets messages et binaires, `id/1` |
 | `:channels` | claim `channels`, ou `nil` | l'autorisation au join |
+| `:publish` | `Map.fetch` du claim `publish` : `:error` s'il est absent, `{:ok, valeur}` sinon | le droit de diffuser, calculé au join |
 
 `Metrics.connection_opened(self())` est appelé ici : `Metrics` surveille le
 processus du socket et décompte à sa mort (voir section 10).
@@ -119,13 +120,27 @@ cohérents.
    `topic_full`.
 
 Ensuite seulement : `ChannelRegistry.channel_joined/1`, webhook
-`member_joined`, log `join`, et la réponse `{binary_mode}`. La présence et
+`member_joined`, log `join`, et la réponse `{binary_mode, can_publish}`. La présence et
 l'historique partent dans `handle_info({:after_join, …})`, après la réponse :
 sinon le client recevrait un `presence_diff` le concernant avant de savoir qu'il
 est entré.
 
 **Piège.** `BinaryMode.claim` passe en dernier : un join refusé plus tôt
 n'enregistre aucun membre. Si l'on ajoute un contrôle, le mettre avant.
+
+### Le droit de diffuser
+
+`can_publish?/2` lit le claim `publish` avec les motifs de `channels` : absent,
+tout membre diffuse ; une liste, seulement ses topics ; toute autre valeur
+(`null` compris), personne. D'où le `Map.fetch` du socket, qui distingue
+« absent » de `null`. Le résultat est posé une fois au join dans `:can_publish` :
+le chemin binaire ne lit qu'un assign.
+
+Deux clauses de `handle_in`, **placées avant toutes celles qui émettent**,
+refusent `broadcast`, `konet:floor_acquire` et les trames binaires par
+`publish_denied`. Chaque tentative passe d'abord par le budget du socket
+(`check_message` ou `check_binary`), sinon insister serait gratuit. Un nouvel
+événement qui émet doit être ajouté à ces clauses.
 
 ### Les événements reçus
 

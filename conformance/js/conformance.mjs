@@ -9,6 +9,8 @@ const TOKEN = process.env.KONET_TOKEN;
 // user id from the "sub" claim, so two connections sharing a token count as one
 // holder.
 const TOKEN_B = process.env.KONET_TOKEN_B ?? TOKEN;
+// Signed with `publish: []`. Without one, steps 23–26 are skipped.
+const TOKEN_LISTENER = process.env.KONET_TOKEN_LISTENER;
 const ROOM = process.env.KONET_ROOM ?? `room:conf-js-${Date.now()}`;
 
 if (!TOKEN) {
@@ -300,9 +302,67 @@ async function main() {
   }
   third.disconnect();
 
+  if (TOKEN_LISTENER) await listener(chA);
+  else console.log("SKIP 23-26 KONET_TOKEN_LISTENER is not set");
+
   a.disconnect();
   b.disconnect();
   c.disconnect();
+}
+
+// 23–26 — a token whose "publish" claim is empty listens and never sends
+async function listener(speaker) {
+  const client = createClient(URL, { token: TOKEN_LISTENER });
+  const ear = client.channel(ROOM);
+  try {
+    await ear.subscribe();
+  } catch (err) {
+    fail(23, "the join reply tells who may publish", err.message);
+    client.disconnect();
+    return;
+  }
+  check(
+    23,
+    "the join reply tells who may publish",
+    ear.canPublish === false && speaker.canPublish === true,
+    `listener=${ear.canPublish} speaker=${speaker.canPublish}`
+  );
+
+  let leaked = false;
+  speaker.on("conf:denied", () => {
+    leaked = true;
+  });
+  const sendError = next(ear, "send_error", 2000);
+  ear.send("conf:denied", {});
+  const refused = await sendError;
+  await sleep(300);
+  check(
+    24,
+    "a listener's broadcast is refused and not relayed",
+    refused?.reason === "publish_denied" && !leaked,
+    `refusal=${JSON.stringify(refused)} leaked=${leaked}`
+  );
+
+  let floor = "granted";
+  try {
+    await ear.acquireFloor();
+  } catch (err) {
+    floor = err.reason;
+  }
+  const binaryError = next(ear, "binary_error", 2000);
+  ear.sendBinary("audio", new Uint8Array([1]));
+  const frame = await binaryError;
+  check(
+    25,
+    "a listener gets neither the floor nor binary frames through",
+    floor === "publish_denied" && frame?.reason === "publish_denied",
+    `floor=${floor} binary=${JSON.stringify(frame)}`
+  );
+
+  const heard = next(ear, "conf:to-listener", 3000);
+  speaker.send("conf:to-listener", { ok: true });
+  check(26, "a listener still receives", (await heard)?.ok === true, "nothing received");
+  client.disconnect();
 }
 
 main()

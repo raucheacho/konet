@@ -12,7 +12,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sdk", "python"))
 
-from konet import KonetClient  # noqa: E402
+from konet import KonetClient, KonetRequestError  # noqa: E402
 
 URL = os.environ.get("KONET_URL", "ws://127.0.0.1:4009/socket")
 TOKEN = os.environ.get("KONET_TOKEN")
@@ -20,6 +20,8 @@ TOKEN = os.environ.get("KONET_TOKEN")
 # id from the "sub" claim, so two connections sharing a token count as one
 # holder.
 TOKEN_B = os.environ.get("KONET_TOKEN_B") or TOKEN
+# Signed with `publish: []`. Without one, steps 23-26 are skipped.
+TOKEN_LISTENER = os.environ.get("KONET_TOKEN_LISTENER")
 ROOM = os.environ.get("KONET_ROOM", f"room:conf-py-{int(time.time() * 1000)}")
 
 failures = 0
@@ -226,9 +228,55 @@ async def main() -> None:
 
         await multiplex(a, b, f"{ROOM}-call")
 
+        if TOKEN_LISTENER:
+            await listener(ch_a)
+        else:
+            print("SKIP 23-26 KONET_TOKEN_LISTENER is not set")
+
     finally:
         await a.disconnect()
         await b.disconnect()
+
+
+async def listener(speaker) -> None:
+    """23-26: a token whose "publish" claim is empty listens and never sends."""
+    client = KonetClient(URL, token=TOKEN_LISTENER, max_reconnect_tries=3)
+    await client.connect()
+    try:
+        ear = client.channel(ROOM)
+        await ear.subscribe()
+        check(23, "the join reply tells who may publish",
+              ear.can_publish is False and speaker.can_publish is True,
+              f"listener={ear.can_publish} speaker={speaker.can_publish}")
+
+        leaked = watch(speaker, "conf:denied")
+        send_error = watch(ear, "send_error")
+        await ear.send("conf:denied", {})
+        refused = await send_error.wait(timeout=2.0)
+        relayed = await leaked.wait(timeout=0.3)
+        check(24, "a listener's broadcast is refused and not relayed",
+              isinstance(refused, dict) and refused.get("reason") == "publish_denied" and relayed is None,
+              f"refusal={refused} relayed={relayed}")
+
+        floor = "granted"
+        try:
+            await ear.acquire_floor()
+        except KonetRequestError as exc:
+            floor = exc.reason
+        binary_error = watch(ear, "binary_error")
+        await ear.send_binary("audio", b"\x01")
+        frame = await binary_error.wait(timeout=2.0)
+        check(25, "a listener gets neither the floor nor binary frames through",
+              floor == "publish_denied" and isinstance(frame, dict) and frame.get("reason") == "publish_denied",
+              f"floor={floor} binary={frame}")
+
+        heard = watch(ear, "conf:to-listener")
+        await speaker.send("conf:to-listener", {"ok": True})
+        check(26, "a listener still receives", await heard.wait() is not None, "nothing received")
+    except Exception as exc:
+        _fail(23, "listener scenario", str(exc))
+    finally:
+        await client.disconnect()
 
 
 async def multiplex(a: KonetClient, b: KonetClient, call: str) -> None:

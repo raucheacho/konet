@@ -34,6 +34,10 @@ type fakeServer struct {
 	// none, in the same order as joins.
 	joinModes []string
 
+	// canPublish is reported in join replies when set; a server older than the
+	// "publish" claim leaves it out.
+	canPublish *bool
+
 	// dropFirstJoin closes the connection right after answering the first join
 	// it ever sees, simulating a network drop mid-session.
 	dropFirstJoin bool
@@ -119,6 +123,9 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			response := map[string]interface{}{}
 			if payload.BinaryMode != "" {
 				response["binary_mode"] = payload.BinaryMode
+			}
+			if f.canPublish != nil {
+				response["can_publish"] = *f.canPublish
 			}
 			f.replyWith(ctx, conn, *ref, *topic, response)
 			if drop {
@@ -471,6 +478,45 @@ func TestDefaultJoinAsksForNoModeAndReadsExclusive(t *testing.T) {
 	// The reply carries no mode, as from a server older than it.
 	if got := ch.BinaryMode(); got != BinaryExclusive {
 		t.Fatalf("BinaryMode() = %q, want exclusive", got)
+	}
+}
+
+func TestCanPublishFollowsTheJoinReply(t *testing.T) {
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		reported       *bool
+		allowed, known bool
+	}{
+		"older server": {nil, false, false},
+		"listener":     {&no, false, true},
+		"sender":       {&yes, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newFakeServer(t)
+			server.canPublish = tc.reported
+			ctx := context.Background()
+			client := New(server.wsURL(), "tok", testOptions())
+			if err := client.Connect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer client.Disconnect()
+
+			ch := client.Channel("room:news")
+			if _, known := ch.CanPublish(); known {
+				t.Fatal("known before the join")
+			}
+			if err := ch.Subscribe(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if allowed, known := ch.CanPublish(); allowed != tc.allowed || known != tc.known {
+				t.Fatalf("CanPublish() = %v, %v, want %v, %v", allowed, known, tc.allowed, tc.known)
+			}
+
+			ch.socketClosed()
+			if _, known := ch.CanPublish(); known {
+				t.Fatal("still known after the socket closed")
+			}
+		})
 	}
 }
 

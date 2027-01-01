@@ -35,7 +35,10 @@ type EventHandler = (payload: unknown, sender?: string) => void;
  */
 export interface KonetBinaryError {
   topic: string;
-  /** `"floor_required"` (exclusive topic, floor not held) or `"rate_limited"`. */
+  /**
+   * `"floor_required"` (exclusive topic, floor not held), `"publish_denied"`
+   * (the token may not send on this topic) or `"rate_limited"`.
+   */
   reason: string;
 }
 
@@ -51,7 +54,10 @@ const BINARY_ERROR_INTERVAL_MS = 1_000;
  * existed, so code comparing it keeps working.
  */
 export class KonetRequestError extends Error {
-  /** The server's reason, e.g. `"floor_held"`, `"not_holder"`, `"floor_disabled"`. */
+  /**
+   * The server's reason, e.g. `"floor_held"`, `"not_holder"`,
+   * `"floor_disabled"`, `"publish_denied"`.
+   */
   readonly reason: string;
   /** Who holds the floor, when the reason is `"floor_held"`. */
   readonly holder?: string;
@@ -70,7 +76,7 @@ export interface KonetSendError {
   /** The application event name passed to `send()`. */
   event: string;
   payload: unknown;
-  /** Server-supplied reason, e.g. "rate_limited". */
+  /** Server-supplied reason, e.g. "rate_limited" or "publish_denied". */
   reason: string;
 }
 
@@ -110,6 +116,7 @@ export class Channel {
   private isOpen: () => boolean;
   private requestedBinaryMode: BinaryMode | undefined;
   private confirmedBinaryMode: BinaryMode | null = null;
+  private confirmedCanPublish: boolean | null = null;
 
   // Whether the application wants this channel joined. Survives socket drops,
   // so a reconnect knows what to restore; cleared only by unsubscribe(), so a
@@ -153,6 +160,16 @@ export class Channel {
    */
   get binaryMode(): BinaryMode | null {
     return this.confirmedBinaryMode;
+  }
+
+  /**
+   * Whether this client may send on the topic, from its token's `publish`
+   * claim. `null` means unknown: the channel is not joined, or the server is
+   * older than the claim and lets every member send. Disable an interface on
+   * `=== false`, never on a falsy value.
+   */
+  get canPublish(): boolean | null {
+    return this.confirmedCanPublish;
   }
 
   /**
@@ -209,7 +226,7 @@ export class Channel {
    *
    * Konet does not acknowledge accepted broadcasts, so there is nothing to
    * await — this stays fire-and-forget. It does reply when it *refuses* one
-   * (rate limiting, an unsupported payload), and that reply is surfaced two
+   * (rate limiting, no right to publish, an unsupported payload), and that reply is surfaced two
    * ways: through the optional `onError` callback for this specific call, and
    * as a channel-level `"send_error"` event for centralised logging.
    */
@@ -384,6 +401,7 @@ export class Channel {
     if (this.state === "joined" || this.state === "joining") this.state = "idle";
     this.joinRef = null;
     this.confirmedBinaryMode = null;
+    this.confirmedCanPublish = null;
 
     // Konet only replies to a broadcast it refused, so an in-flight send whose
     // socket died is indistinguishable from one that was accepted. Drop the
@@ -402,8 +420,12 @@ export class Channel {
 
       if (response.status === "ok") {
         this.state = "joined";
-        const reply = response.response as { binary_mode?: BinaryMode } | null;
+        const reply = response.response as {
+          binary_mode?: BinaryMode;
+          can_publish?: boolean;
+        } | null;
         this.confirmedBinaryMode = reply?.binary_mode ?? "exclusive";
+        this.confirmedCanPublish = reply?.can_publish ?? null;
         this.resolveJoinWaiters();
       } else {
         this.state = "errored";

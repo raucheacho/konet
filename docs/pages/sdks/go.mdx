@@ -99,6 +99,22 @@ channel.On("send_error", func(p interface{}) {
 `On` handlers each run on their own goroutine, so two events can be handled out
 of order. Binary handlers are the exception, see below.
 
+## Listen-Only Channels
+
+A token may allow a client to listen to a room without sending in it — see
+[Listen-Only Tokens](/reference/authentication#listen-only-tokens).
+`CanPublish` says so once joined:
+
+```go
+if allowed, known := channel.CanPublish(); known && !allowed {
+    log.Print("listening only")
+}
+```
+
+`known` is false before the join, while disconnected, and with a server older than
+0.8.0, which lets every member send. Sending anyway is refused with
+`publish_denied`.
+
 ## Binary Frames & Floor Control
 
 For anything at a media rate. Take the floor before sending — a binary frame
@@ -141,12 +157,12 @@ is no longer yours — after the server swept a hold longer than
 `KONET_FLOOR_MAX_HOLD_MS`, for instance. A request whose socket closes before the
 reply fails with `konet.ErrSocketClosed`.
 
-A refused frame — no floor, or over the rate limit — is reported on the channel
+A refused frame — no floor, no right to send, or over the rate limit — is reported on the channel
 as a `konet.BinaryError`, at most once per reason per second:
 
 ```go
 channel.On("binary_error", func(p interface{}) {
-    err := p.(konet.BinaryError) // err.Reason: "floor_required" or "rate_limited"
+    err := p.(konet.BinaryError) // err.Reason: "floor_required", "publish_denied" or "rate_limited"
     _ = err
 })
 ```

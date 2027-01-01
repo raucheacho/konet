@@ -62,6 +62,10 @@ arrive en événement `send_error` dans les quatre SDK : l'écouter pour le voir
 Réduire le débit (regrouper les positions, par exemple) ou monter
 `KONET_RATE_LIMIT`.
 
+Si le motif est `publish_denied`, le jeton porte un claim `publish` qui ne couvre
+pas ce topic, ou qui n'est pas une liste (`null`, une chaîne). Corriger le jeton
+dans le backend, puis reconnecter le client : le droit est fixé au join.
+
 ## Binaire et floor
 
 ### Personne ne s'entend, les trames sont refusées

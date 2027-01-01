@@ -35,7 +35,7 @@ class KonetRequestError(RuntimeError):
 
     A ``RuntimeError``, so code that caught one before keeps working. ``reason``
     is the server's reason (``"floor_held"``, ``"not_holder"``,
-    ``"floor_disabled"``…) and ``holder`` names who holds the floor when the
+    ``"floor_disabled"``, ``"publish_denied"``…) and ``holder`` names who holds the floor when the
     reason is ``"floor_held"``::
 
         try:
@@ -72,6 +72,7 @@ class Channel:
         # whatever the server defaults to. None means the server default.
         self.requested_binary_mode: BinaryMode | None = binary_mode
         self._binary_mode: BinaryMode | None = None
+        self._can_publish: bool | None = None
         self._state: str = "idle"  # idle | joining | joined | errored
         self._send_fn = send_fn
         self._send_binary_fn = send_binary_fn
@@ -103,6 +104,16 @@ class Channel:
         ``"exclusive"``, which is what it always did.
         """
         return self._binary_mode
+
+    @property
+    def can_publish(self) -> bool | None:
+        """Whether this client may send here, from its token's ``publish`` claim.
+
+        None means unknown: the channel is not joined, or the server is older
+        than the claim and lets every member send. Test ``is False`` to treat
+        the client as a listener.
+        """
+        return self._can_publish
 
     def _join_payload(self) -> dict:
         if self.requested_binary_mode is None:
@@ -146,6 +157,8 @@ class Channel:
             response = reply.get("response")
             mode = response.get("binary_mode") if isinstance(response, dict) else None
             self._binary_mode = mode or "exclusive"
+            allowed = response.get("can_publish") if isinstance(response, dict) else None
+            self._can_publish = allowed if isinstance(allowed, bool) else None
         else:
             self._state = "errored"
             # _wants_join stays set: a rejection is often a stale or expired
@@ -182,8 +195,8 @@ class Channel:
     async def send(self, event: str, payload: Any = None) -> None:
         """Broadcast an event to every member, the sender included.
 
-        The server does not acknowledge it. A refusal (``"rate_limited"``) is
-        reported as a ``"send_error"`` event carrying
+        The server does not acknowledge it. A refusal (``"rate_limited"``,
+        ``"publish_denied"``) is reported as a ``"send_error"`` event carrying
         ``{"topic", "event", "payload", "reason"}``.
         """
         if self._state != "joined":
@@ -310,6 +323,7 @@ class Channel:
             self._state = "idle"
         self._join_ref = None
         self._binary_mode = None
+        self._can_publish = None
 
         # Anything waiting on a reply will never get one: the socket that
         # carried the request is gone. Fail them rather than let them sit until

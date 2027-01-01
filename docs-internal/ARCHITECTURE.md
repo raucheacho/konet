@@ -69,7 +69,7 @@ flowchart TB
 
 | Dépendance | Nature | Déclarée dans |
 |---|---|---|
-| `sdk/react-native` → `sdk/js` | `peerDependencies: ">=0.6.0"`, résolue en local par les alias `tsconfig` et `vitest` | `sdk/react-native/package.json`, `tsconfig.json`, `vitest.config.ts` |
+| `sdk/react-native` → `sdk/js` | `peerDependencies: ">=0.8.0"`, résolue en local par les alias `tsconfig` et `vitest` | `sdk/react-native/package.json`, `tsconfig.json`, `vitest.config.ts` |
 | `examples/live-room/web` → `sdk/js` | `file:../../../sdk/js` | `examples/live-room/web/package.json` |
 | `examples/live-room/agent` → `sdk/python` | PyPI, ou `pip install -e ../../../sdk/python` | `examples/live-room/agent/pyproject.toml` |
 | `konet-cli` → `konet-server` | L'image `ghcr.io/raucheacho/konet:latest` et l'API HTTP | `konet-cli/internal/config/config.go`, `internal/api/client.go` |
@@ -166,7 +166,7 @@ sequenceDiagram
     Ch->>Reg: channel_joined("lobby")
     Reg->>WH: channel_occupied (premier membre)
     Ch->>WH: member_joined
-    Ch-->>SDK: ok {binary_mode}
+    Ch-->>SDK: ok {binary_mode, can_publish}
     Ch->>Pres: track(user_id, {online_at, room, role})
     Ch-->>SDK: presence_state
     Ch->>Hist: list("lobby")

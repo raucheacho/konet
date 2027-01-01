@@ -58,7 +58,7 @@ if [ -n "$(port_listeners)" ]; then
     exit 2
 fi
 
-# ── Mint two anon tokens with the secret the server will use ────────────────
+# ── Mint the tokens with the secret the server will use ─────────────────────
 #
 # Two *identities*, not just two connections: Konet.Floor keys on the user id
 # from the "sub" claim, so two sockets sharing a token are one holder and the
@@ -72,14 +72,15 @@ TOKENS="$(
       Application.put_env(:konet, :jwt_secret, System.get_env("KONET_JWT_SECRET"))
       {:ok, a} = Konet.Auth.sign(%{"role" => "anon", "sub" => "conformance-a"})
       {:ok, b} = Konet.Auth.sign(%{"role" => "anon", "sub" => "conformance-b"})
-      IO.write(a <> " " <> b)
+      {:ok, l} = Konet.Auth.sign(%{"sub" => "conformance-listener", "publish" => []})
+      IO.write(a <> " " <> b <> " " <> l)
     ' 2>/dev/null
 )"
 
-TOKEN="${TOKENS%% *}"
-TOKEN_B="${TOKENS##* }"
+# The third may join and listen, never send: its "publish" claim is empty.
+read -r TOKEN TOKEN_B TOKEN_LISTENER <<<"$TOKENS"
 
-if [ -z "$TOKEN" ] || [ "$TOKEN" = "$TOKEN_B" ]; then
+if [ -z "$TOKEN_LISTENER" ] || [ "$TOKEN" = "$TOKEN_B" ]; then
     echo "could not mint tokens — is konet-server compiled? try: (cd konet-server && mix compile)" >&2
     exit 2
 fi
@@ -119,6 +120,7 @@ echo "healthy: $(curl -fsS "http://127.0.0.1:$PORT/api/health")"
 export KONET_URL="ws://127.0.0.1:$PORT/socket"
 export KONET_TOKEN="$TOKEN"
 export KONET_TOKEN_B="$TOKEN_B"
+export KONET_TOKEN_LISTENER="$TOKEN_LISTENER"
 
 FAILED=0
 run_sdk() {

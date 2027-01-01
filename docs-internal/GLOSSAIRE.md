@@ -44,6 +44,8 @@ nouveau s'ajoute dans la section qui lui correspond.
 | **Anon key** | JWT `{"role": "anon"}` signé avec le secret. Publique. |
 | **Service key** | JWT `{"role": "service"}`. Ouvre l'API HTTP. Secrète. |
 | **Claim `channels`** | La liste des topics qu'un jeton peut rejoindre ; un `*` final vaut un préfixe. |
+| **Claim `publish`** | La liste des topics où un jeton peut diffuser, mêmes motifs que `channels`. Absent : partout où il entre. |
+| **Auditeur** | Un membre dont le jeton ne peut pas diffuser dans la salle : il reçoit tout, `can_publish` vaut `false`. |
 | **`sub`** | L'identité d'un client (`user_id`). Absent : `anon_<hex>` par connexion. |
 | **Rotation** | Changer le secret depuis le Studio : toutes les clés existantes tombent. |
 | **Mot de passe du Studio** | `KONET_STUDIO_PASSWORD`, sans rapport avec les clés. |

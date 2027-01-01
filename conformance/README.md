@@ -38,6 +38,13 @@ contract, not about one client's internals:
 | 20 | each multiplex frame names its sender | the server's `sender_size \| sender \| data` prefix, split off by the SDK |
 | 21 | B's refused binary frame is reported to B | the reply to a `b…` ref surfaces as `binary_error {topic, reason: "floor_required"}` |
 | 22 | a third socket joins the multiplex topic | `{reason: "topic_full"}` — `run.sh` sets `KONET_MULTIPLEX_MAX_MEMBERS=2` |
+| 23 | a token with `publish: []` joins the room | the join reply's `{can_publish}`: `false` for it, `true` for A |
+| 24 | it broadcasts | `{reason: "publish_denied"}`, and A receives nothing |
+| 25 | it asks for the floor, then sends a binary frame | both refused with `publish_denied` |
+| 26 | A broadcasts | the listener still receives after its refusals |
+
+Steps 23–26 need `KONET_TOKEN_LISTENER`, which `run.sh` mints; without it they are
+skipped.
 
 Steps 13 and 15 were covered by no test in any language.
 

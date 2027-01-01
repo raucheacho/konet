@@ -1,6 +1,8 @@
 ---
-description: "Authenticate Konet clients with HS256 JWTs: token types, claims, per-channel scoping and secret rotation."
+description: "Authenticate Konet clients with HS256 JWTs: token types, claims, per-channel scoping, listen-only tokens and secret rotation."
 ---
+
+import { Callout } from 'nextra/components'
 
 # Authentication
 
@@ -14,7 +16,8 @@ else from its claims.
 ### Anonymous Key (`role: "anon"`)
 
 - Minted by `konet keys generate`, or by rotating the secret in the Studio
-- Can connect and join any room that is not restricted by a `channels` claim
+- Can connect, join any room and broadcast in it: it carries neither a
+  `channels` nor a `publish` claim
 - Safe to embed in client-side code — it grants nothing the HTTP admin API needs
 
 ### Service Key (`role: "service"`)
@@ -30,7 +33,7 @@ The Studio does not use either key: it has its own password,
 ### Your own tokens
 
 Your backend can mint per-user tokens with the same secret, adding a `sub` and,
-if needed, a `channels` claim and an `exp`. This is the way to give each user a
+if needed, `channels` and `publish` claims and an `exp`. This is the way to give each user a
 real identity and private rooms.
 
 ## JWT Claims
@@ -42,6 +45,7 @@ The server only requires a valid signature — every claim below is optional.
 | `role` | `service` unlocks the HTTP admin API. Any other value, or none, is a regular client. Shown in presence metadata (`anon` when absent) |
 | `sub` | The user id: presence key, floor holder, sender of multiplex frames, `user` in webhooks. Absent, each connection gets its own random id `anon_<hex>` |
 | `channels` | Topics this token may join — see [Scoping a token to specific channels](#scoping-a-token-to-specific-channels) |
+| `publish` | Topics this token may send on — see [Listen-only tokens](#listen-only-tokens) |
 | `exp` | Expiration, in Unix seconds — enforced when present. The keys `konet keys generate` mints have none and never expire |
 
 Two connections with the same `sub` are the same user: they share one presence
@@ -99,6 +103,49 @@ Entries may end in `*` to grant a whole namespace with one token instead of mint
 Only a trailing `*` is a wildcard: `room:a*b` matches nothing. Tokens without a
 `channels` claim keep the open behavior, so nothing changes for the shared
 anon and service keys.
+
+## Listen-Only Tokens
+
+`channels` decides which rooms a client joins. `publish` decides in which of
+them it may send. Use it for announcements, a live audience, or a radio channel
+with listeners. It needs server 0.8.0 or later.
+
+```js
+{
+  sub: 'user_42',
+  channels: ['room:news', 'room:team-7:*'],
+  publish: ['room:team-7:*'],
+}
+```
+
+This client listens to `room:news` and cannot send there. In every
+`room:team-7:…` room it does both. Entries follow the same rules as `channels`.
+
+| `publish` | Effect |
+|-----------|--------|
+| absent | sends in every room it joins |
+| `[]` | listens only, everywhere |
+| a list of topics | sends only on those topics |
+| anything else (`null`, a string, a number) | listens only: a mistake in a token does not open a right |
+
+`publish` never lets a client join a room: `channels` alone decides that.
+
+A listener joins, receives messages and history, and appears in presence. Its
+broadcasts, its binary frames and its attempts to take the floor are refused with
+`publish_denied`; the room stays joined. The join reply says which case applies,
+and the SDKs expose it as `canPublish` so your interface can follow.
+
+The right is fixed for the life of the connection. To change it, mint a new token
+and reconnect.
+
+<Callout type="warning">
+**Do not give clients the anon key if you rely on `publish`.** That key has no
+claim, so whoever holds it can join the same room and broadcast in it. Mint a
+token for every client, listeners included.
+
+A server older than 0.8.0 ignores the claim and lets everyone send. Upgrade the
+server before you rely on it.
+</Callout>
 
 ## Rotating the Secret
 

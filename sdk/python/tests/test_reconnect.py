@@ -317,6 +317,31 @@ def test_default_join_asks_for_no_mode_and_reads_exclusive(monkeypatch):
     run(scenario())
 
 
+def test_can_publish_follows_the_join_reply(monkeypatch):
+    async def scenario():
+        transport = FakeTransport()
+        client = await _client(monkeypatch, transport)
+
+        # A server older than the claim reports nothing: unknown, not refused.
+        old = await _join(client, transport)
+        assert old.can_publish is None
+
+        channel = client.channel("room:news")
+        task = asyncio.create_task(channel.subscribe())
+        await asyncio.sleep(0)
+        join = transport.current.joins()[-1]
+        transport.current.reply_ok(join[1], "room:news", {"can_publish": False})
+        await task
+        assert channel.can_publish is False
+
+        channel._socket_closed()
+        assert channel.can_publish is None
+
+        await client.disconnect()
+
+    run(scenario())
+
+
 def test_multiplex_is_asked_on_every_join(monkeypatch):
     async def scenario():
         transport = FakeTransport()

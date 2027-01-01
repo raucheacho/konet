@@ -156,6 +156,21 @@ This matters most on high-frequency streams, where the server's per-socket rate
 limit is otherwise reached silently. Raise it with `KONET_RATE_LIMIT` on the
 server if you see `rate_limited` under normal load.
 
+## Listen-Only Channels
+
+A token may allow a client to listen to a room without sending in it — see
+[Listen-Only Tokens](/reference/authentication#listen-only-tokens).
+`channel.canPublish` says so once joined:
+
+```ts
+await channel.subscribe()
+sendButton.disabled = channel.canPublish === false
+```
+
+It is `null` when unknown: before the join, while disconnected, or with a server
+older than 0.8.0, which lets every member send. Compare with `false` rather than
+testing for a falsy value. Sending anyway is refused with `publish_denied`.
+
 ## Binary Frames & Floor Control
 
 For anything at a media rate. Take the floor before sending — a binary frame
@@ -193,12 +208,12 @@ otherwise, for instance after the server swept a floor held longer than
 `sendBinary` copies its argument, so a caller may reuse one buffer for every
 frame — which an audio path does, every 20 ms.
 
-A refused frame — no floor, or over the rate limit — is reported on the channel,
+A refused frame — no floor, no right to send, or over the rate limit — is reported on the channel,
 at most once per reason per second:
 
 ```ts
 channel.on('binary_error', (error) => {
-  const { reason } = error as KonetBinaryError // 'floor_required' | 'rate_limited'
+  const { reason } = error as KonetBinaryError // 'floor_required' | 'publish_denied' | 'rate_limited'
 })
 ```
 

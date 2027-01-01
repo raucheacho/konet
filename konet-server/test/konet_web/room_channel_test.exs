@@ -77,6 +77,126 @@ defmodule KonetWeb.RoomChannelTest do
     end
   end
 
+  describe "publish claim" do
+    defp join_as(claims, topic, params \\ %{}) do
+      claims |> connect_with() |> subscribe_and_join(topic, params)
+    end
+
+    test "without the claim, a member sends as before" do
+      assert {:ok, %{can_publish: true}, socket} = join_as(%{"sub" => "free"}, "room:pub-free")
+      push(socket, "broadcast", %{"event" => "ping", "payload" => %{}})
+      assert_broadcast "ping", %{}
+    end
+
+    test "an exact name and a trailing wildcard grant their topics only" do
+      claims = %{"sub" => "u", "publish" => ["room:pub-exact", "room:pub-ns:*", "room:a*b"]}
+
+      for {topic, expected} <- [
+            {"room:pub-exact", true},
+            {"room:pub-exact-not", false},
+            {"room:pub-ns:1", true},
+            {"room:pub-other", false},
+            {"room:axb", false}
+          ] do
+        assert {:ok, %{can_publish: ^expected}, _} = join_as(claims, topic)
+      end
+    end
+
+    test "an empty or malformed claim lets nobody send" do
+      for {value, n} <- Enum.with_index([[], nil, "room:*", 1, true, %{}, [nil, 1]]) do
+        assert {:ok, %{can_publish: false}, socket} =
+                 join_as(%{"sub" => "u", "publish" => value}, "room:pub-bad-#{n}")
+
+        ref = push(socket, "broadcast", %{"event" => "ping", "payload" => %{}})
+        assert_reply ref, :error, %{reason: "publish_denied"}
+      end
+    end
+
+    test "publish never opens a join" do
+      claims = %{"sub" => "u", "channels" => ["room:pub-a"], "publish" => ["room:pub-b"]}
+      assert {:error, %{reason: "unauthorized"}} = join_as(claims, "room:pub-b")
+    end
+
+    test "a refused broadcast leaves no trace, and the member still receives" do
+      Application.put_env(:konet, :history_limit, 5)
+      on_exit(fn -> Application.put_env(:konet, :history_limit, 0) end)
+
+      {:ok, _, socket} = join_as(%{"sub" => "ear", "publish" => []}, "room:pub-trace")
+      sent = Konet.Metrics.get().messages_total
+
+      ref = push(socket, "broadcast", %{"event" => "nope", "payload" => %{}})
+      assert_reply ref, :error, %{reason: "publish_denied"}
+      refute_broadcast "nope", _
+      :sys.get_state(Konet.History)
+      assert Konet.History.list("pub-trace") == []
+      assert Konet.Metrics.get().messages_total == sent
+
+      KonetWeb.Endpoint.broadcast!("room:pub-trace", "news", %{"n" => 1})
+      assert_push "news", %{"n" => 1}
+    end
+
+    test "the floor is refused, so a listener cannot mute the room" do
+      {:ok, _, socket} = join_as(%{"sub" => "ear", "publish" => []}, "room:pub-floor")
+      ref = push(socket, "konet:floor_acquire", %{})
+      assert_reply ref, :error, %{reason: "publish_denied"}
+      assert Konet.Floor.holder("room:pub-floor") == nil
+    end
+
+    test "on a multiplex topic the floor still does not exist" do
+      {:ok, _, socket} =
+        join_as(%{"sub" => "ear", "publish" => []}, "room:pub-mux-floor", %{
+          "binary_mode" => "multiplex"
+        })
+
+      ref = push(socket, "konet:floor_acquire", %{})
+      assert_reply ref, :error, %{reason: "floor_disabled"}
+    end
+
+    test "binary frames are refused in both modes, once per second" do
+      for mode <- ["exclusive", "multiplex"] do
+        {:ok, _, socket} =
+          join_as(%{"sub" => "ear", "publish" => []}, "room:pub-bin-#{mode}", %{
+            "binary_mode" => mode
+          })
+
+        first = push(socket, "a", {:binary, <<1>>})
+        second = push(socket, "a", {:binary, <<2>>})
+        assert_reply first, :error, %{reason: "publish_denied"}
+        refute_reply second, :error, _, 50
+        refute_broadcast "a", _, 50
+      end
+    end
+
+    test "another connection of the same user holding the floor changes nothing" do
+      {:ok, _, talker} = join_as(%{"sub" => "two-tabs"}, "room:pub-tabs")
+      ref = push(talker, "konet:floor_acquire", %{})
+      assert_reply ref, :ok, _
+
+      {:ok, _, ear} = join_as(%{"sub" => "two-tabs", "publish" => []}, "room:pub-tabs")
+      ref = push(ear, "a", {:binary, <<1>>})
+      assert_reply ref, :error, %{reason: "publish_denied"}
+    end
+
+    test "refused attempts use up the budget" do
+      Application.put_env(:konet, :rate_limit_messages, 1)
+      Application.put_env(:konet, :rate_limit_binary, 1)
+
+      on_exit(fn ->
+        Application.delete_env(:konet, :rate_limit_messages)
+        Application.delete_env(:konet, :rate_limit_binary)
+      end)
+
+      {:ok, _, socket} = join_as(%{"sub" => "ear", "publish" => []}, "room:pub-budget")
+
+      # Five in a row: the one-second window can turn over at most once.
+      refs = for _ <- 1..5, do: push(socket, "konet:floor_acquire", %{})
+      assert "rate_limited" in Enum.map(refs, &receive_reply/1)
+
+      refs = for n <- 1..5, do: push(socket, "a", {:binary, <<n>>})
+      assert "rate_limited" in Enum.map(refs, &receive_reply/1)
+    end
+  end
+
   describe "unsupported input" do
     test "replies with an error instead of crashing on an unknown event" do
       socket = connect_with(%{"sub" => "sender"})

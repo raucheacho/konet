@@ -150,7 +150,7 @@ Python et Go. Le détail des six workflows : [INFRASTRUCTURE.md](INFRASTRUCTURE.
    réécrivent depuis le tag.
 
 Un SDK React Native qui exige une nouvelle version du cœur se règle dans sa
-`peerDependencies` (`>=0.6.0` aujourd'hui), dans le même lot.
+`peerDependencies` (`>=0.8.0` aujourd'hui), dans le même lot.
 
 ## 5. Mettre la doc en ligne
 

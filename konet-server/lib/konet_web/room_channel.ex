@@ -15,13 +15,16 @@ defmodule KonetWeb.RoomChannel do
       Konet.Webhooks.emit("member_joined", %{room: room_id, user: socket.assigns.user_id})
       log_event("join", %{room: room_id, user: socket.assigns.user_id})
 
+      can_publish = can_publish?(socket.assigns.publish, topic)
+
       socket =
         socket
         |> assign(:room_id, room_id)
         |> assign(:binary_mode, mode)
         |> assign(:sender_prefix, prefix)
+        |> assign(:can_publish, can_publish)
 
-      {:ok, %{binary_mode: Atom.to_string(mode)}, socket}
+      {:ok, %{binary_mode: Atom.to_string(mode), can_publish: can_publish}, socket}
     end
   end
 
@@ -93,6 +96,17 @@ defmodule KonetWeb.RoomChannel do
     end
   end
 
+  # The "publish" claim bounds sending the way "channels" bounds joining, with
+  # the same patterns. Absent, every member may send, as before the claim
+  # existed. Present but not a list, nobody may: a mistake in a token must not
+  # open a right. Decided once at join, so the binary path only reads an assign.
+  defp can_publish?(:error, _topic), do: true
+
+  defp can_publish?({:ok, allowed}, topic) when is_list(allowed),
+    do: Enum.any?(allowed, &topic_allowed?(&1, topic))
+
+  defp can_publish?({:ok, _malformed}, _topic), do: false
+
   defp topic_allowed?(pattern, topic) when is_binary(pattern) do
     case String.split(pattern, "*", parts: 2) do
       [^topic] -> true
@@ -122,7 +136,27 @@ defmodule KonetWeb.RoomChannel do
     {:noreply, socket}
   end
 
+  # A member without the right to publish. Above every clause that sends, so none
+  # of them has to ask. The attempt is charged to the socket's budget first, or
+  # refusals would be free and a client could insist without limit.
   @impl true
+  def handle_in(event, payload, %{assigns: %{can_publish: false, binary_mode: mode}} = socket)
+      when (event == "broadcast" and is_map_key(payload, "event") and
+              is_map_key(payload, "payload")) or
+             (event == "konet:floor_acquire" and mode == :exclusive) do
+    case RateLimiter.check_message(socket.assigns.socket_id) do
+      :ok -> {:reply, {:error, %{reason: "publish_denied"}}, socket}
+      {:error, :rate_limited} -> {:reply, {:error, %{reason: "rate_limited"}}, socket}
+    end
+  end
+
+  def handle_in(_event, {:binary, _data}, %{assigns: %{can_publish: false}} = socket) do
+    case RateLimiter.check_binary(socket.assigns.socket_id) do
+      :ok -> refuse_binary(socket, "publish_denied")
+      {:error, :rate_limited} -> refuse_binary(socket, "rate_limited")
+    end
+  end
+
   def handle_in("broadcast", %{"event" => event, "payload" => payload}, socket) do
     case RateLimiter.check_message(socket.assigns.socket_id) do
       :ok ->

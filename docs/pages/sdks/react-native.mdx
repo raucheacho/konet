@@ -56,6 +56,12 @@ reconnects if the probe goes unanswered. Channels are re-joined automatically.
 That is the entire delta. If you already manage the lifecycle yourself, use
 `KonetClient` from the core and call `checkConnection()` where it fits.
 
+## Listen-Only Channels
+
+`channel.canPublish` comes from the core: `false` when the token may only listen
+to the room, `null` when unknown. See the
+[JavaScript SDK](/sdks/javascript#listen-only-channels).
+
 ## Binary Frames & Floor Control
 
 They work on a phone exactly as in a browser, with **no native module**: React

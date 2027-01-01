@@ -27,16 +27,23 @@ servent qu'à l'affichage dans le Studio.
 |---|---|---|
 | Ouvrir un socket | signature valide, `exp` s'il existe, budget de l'IP, origine | `KonetWeb.UserSocket.connect/3`, `check_origin` |
 | Rejoindre une salle | claim `channels` s'il existe, sinon tout | `RoomChannel.authorized?/2` |
-| Diffuser dans une salle | être membre ; budget du socket | `RoomChannel.handle_in("broadcast", …)` |
-| Émettre du binaire | le floor (exclusif) ou être membre (multiplex) ; budget | `may_send_binary?/1` |
+| Diffuser dans une salle | être membre ; claim `publish` s'il existe ; budget du socket | `RoomChannel.can_publish?/2` |
+| Émettre du binaire | claim `publish` s'il existe ; le floor (exclusif) ou être membre (multiplex) ; budget | `may_send_binary?/1` |
 | API HTTP | jeton `role: "service"` | `AdminController.require_service_key/1` |
 | Studio | mot de passe, s'il est défini | plug `:require_studio_auth`, hook `KonetWeb.Studio.Auth` |
 
 Conséquences à connaître :
 
-- **Le claim `channels` borne le join, pas l'émission.** Une fois membre,
-  n'importe qui diffuse dans la salle. Un salon « en lecture seule » n'existe
-  pas : il faut un serveur qui relaie, avec la service key.
+- **`channels` borne le join, `publish` l'émission.** Sans claim `publish`, un
+  membre diffuse partout où il entre.
+- **L'anon key contourne `publish`.** Elle n'a aucun claim : qui la détient entre
+  dans la même salle et y diffuse. Une salle en lecture seule n'existe donc que
+  si chaque client, auditeurs compris, reçoit un jeton émis par le backend.
+- **Un auditeur fixe le mode binaire comme un autre.** Premier dans la salle, il
+  peut imposer `exclusive` et faire refuser des émetteurs en `multiplex`
+  (`binary_mode_mismatch`), et il compte dans le plafond multiplex.
+- **Un serveur d'avant la 0.8.0 ignore `publish`** et laisse diffuser : le mettre
+  à jour avant d'émettre ces jetons.
 - **L'identité est le `sub`.** Les clés partagées n'en ont pas : chaque
   connexion reçoit un `anon_<hex>` aléatoire. Seul un jeton émis par le backend
   donne une identité stable. Deux connexions du même `sub` partagent présence et

@@ -77,6 +77,7 @@ Inside a joined channel:
 | Reason | Reply to |
 |--------|----------|
 | `rate_limited` | a broadcast over `KONET_RATE_LIMIT`, or binary frames over `KONET_RATE_LIMIT_BINARY` |
+| `publish_denied` | a broadcast, a binary frame or a floor request from a token whose `publish` claim leaves this topic out — see [Listen-Only Tokens](/reference/authentication#listen-only-tokens) |
 | `unsupported_event` | an event the server does not know; the channel stays joined |
 | `floor_held`, `not_holder`, `floor_disabled`, `floor_required` | floor control — see [Binary Frames & Floor Control](/reference/binary#refusals) |
 

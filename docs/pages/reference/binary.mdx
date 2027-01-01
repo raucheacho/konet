@@ -40,8 +40,12 @@ Every member of a multiplex topic — including one that only sends text — mus
 therefore join with `binaryMode: 'multiplex'`. The mode is forgotten once the
 last member leaves.
 
+This holds for [listeners](/reference/authentication#listen-only-tokens) too. A
+listener that joins an empty call room without asking for `multiplex` makes it
+`exclusive`, and the speakers are then refused.
+
 **A multiplex topic has a member ceiling**, `KONET_MULTIPLEX_MAX_MEMBERS`
-(default 16). Every member may send, and with *n* senders the server relays
+(default 16), listeners included. Every member may send, and with *n* senders the server relays
 *n × (n − 1)* streams — on a single node, one oversized topic would slow every
 other. A joiner beyond the ceiling is refused:
 
@@ -112,7 +116,11 @@ which is how a holder whose floor expired finds out.
 ```json
 { "status": "error", "response": { "reason": "floor_held", "holder": "alice" } }
 { "status": "error", "response": { "reason": "not_holder" } }
+{ "status": "error", "response": { "reason": "publish_denied" } }
 ```
+
+`publish_denied` answers a member whose token may not send on this topic: it
+cannot take the floor, so it cannot keep the others from talking.
 
 On a `multiplex` topic the floor does not exist — it is not granted to everyone,
 it is never consulted. Both floor events are refused, and no `konet:floor` is
@@ -143,7 +151,8 @@ The event name is yours; short is better, since it travels on every frame.
 
 **In `exclusive` mode, the floor is required.** A binary frame from a client
 that does not hold it is refused with `floor_required`. In `multiplex` mode any
-member may send; frames from several members are relayed independently, none
+member may send, unless its token says otherwise (`publish_denied`, in both
+modes); frames from several members are relayed independently, none
 waits for or replaces another.
 
 **In `multiplex` mode, every frame names its sender.** The server puts the
@@ -167,13 +176,13 @@ at speaker volume.
 
 **Frames are not acknowledged.** At a media rate a reply per frame would cost
 more than the frames do. Only a refusal comes back — at most one per reason
-(`floor_required`, `rate_limited`) per second per socket, so a client that keeps
+(`floor_required`, `publish_denied`, `rate_limited`) per second per socket, so a client that keeps
 sending after losing the floor is not answered fifty times a second. The SDKs
 report it as a `binary_error` event on the channel:
 
 ```js
 channel.on('binary_error', ({ topic, reason }) => {
-  // reason: 'floor_required' | 'rate_limited' — at most once per reason per second
+  // reason: 'floor_required' | 'publish_denied' | 'rate_limited' — at most once per reason per second
 })
 ```
 

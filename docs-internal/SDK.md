@@ -21,6 +21,7 @@ changement d'une de ces lignes touche les quatre SDK, la conformance et le site.
 | Pas d'accusé | un broadcast accepté ne reçoit rien ; seul un refus répond |
 | Écho | les broadcasts texte reviennent à l'émetteur ; les trames binaires non |
 | Mode binaire | `binary_mode` dans la charge du `phx_join`, à **chaque** join, reconnexions comprises ; la réponse confirme `{binary_mode}`, absente sur un vieux serveur et lue `exclusive` |
+| Droit de diffuser | `can_publish` dans la réponse du join ; absent sur un serveur d'avant la 0.8.0, et alors **inconnu**, jamais « refusé ». Oublié à la coupure du socket |
 | Floor | `konet:floor_acquire` / `konet:floor_release` attendent une réponse (10 s) ; `konet:floor` `{holder, since}` est diffusé |
 | Historique | un seul `konet:history` `{messages: [{event, payload, timestamp}]}` juste après le join |
 | Refs des trames binaires | préfixées par `b` : une réponse à une ref `b…` sans attente enregistrée est un refus, remonté en événement `binary_error {topic, reason}`, au plus une fois par motif et par seconde |
@@ -35,7 +36,7 @@ changement d'une de ces lignes touche les quatre SDK, la conformance et le site.
 
 Chaque SDK teste son propre cadrage contre un serveur simulé. Ce qui croise les
 deux moitiés, c'est [`conformance/`](../conformance/README.md) : un vrai
-serveur, le même scénario de 22 étapes joué par JS, Go et Python, en CI. Le
+serveur, le même scénario de 26 étapes joué par JS, Go et Python, en CI. Le
 détail et ce qui n'est pas couvert : [TESTING.md](TESTING.md#3-la-conformance).
 
 ## 3. Ce qui n'est pas pareil partout
@@ -43,6 +44,7 @@ détail et ce qui n'est pas couvert : [TESTING.md](TESTING.md#3-la-conformance).
 | Sujet | JS / RN | Go | Python |
 |---|---|---|---|
 | Refus d'un `send()` | callback par appel et événement `send_error` | événement `send_error` (`SendError`) | événement `send_error` (dict) |
+| Droit de diffuser | `canPublish` : `boolean \| null` | `CanPublish()` : `(allowed, known)` | `can_publish` : `bool \| None` |
 | Refus du floor | `KonetRequestError` avec `reason` et `holder` | `*RequestError` (`Reason`, `Holder`, `Event`), via `errors.As` | `KonetRequestError` (`reason`, `holder`, `event`), sous-classe de `RuntimeError` |
 | Présence | classe `Presence` qui fusionne état et diffs | événements bruts | événements bruts |
 | Handlers d'événements | synchrones | une goroutine par appel (l'ordre n'est pas garanti) | fonction ou coroutine (planifiée en tâche) |
@@ -91,7 +93,7 @@ appelle `checkConnection()` à chaque retour de l'appli au premier plan
   gardé : le module reste importable hors React Native (tests, script Node).
   Le champ `react-native` du `package.json` pointe Metro vers le build CommonJS,
   où ce `require` fonctionne.
-- Le cœur est une **peer dependency** (`>=0.6.0`) : une seule copie du protocole
+- Le cœur est une **peer dependency** (`>=0.8.0`) : une seule copie du protocole
   à l'exécution, et une correction du cœur s'applique sans republier ce paquet.
   En développement, `tsconfig.json` (`paths`) et `vitest.config.ts` (alias)
   résolvent `../js/src/index.ts` ; le build marque le cœur `external`. D'où

@@ -107,8 +107,16 @@ est marqué **À décider** et repris dans [A-VERIFIER.md](A-VERIFIER.md).
 - **Raison** [Documentée, `room_channel.ex`] : garder le comportement d'origine
   pour les clés partagées, tout en permettant des salles privées par jeton émis
   par le backend.
-- **Limites** : le claim borne le join, pas l'émission ; pas de rôles par salle.
-- **Quand y revenir** : si un usage demande des salles en lecture seule.
+- **Le droit de diffuser** [Décision du 2027-01-01] : un second claim facultatif,
+  `publish`, mêmes motifs. Absent, rien ne change ; mal formé, il ferme le droit.
+  Konet ne connaît toujours pas de rôle : le backend décide, le jeton porte le
+  droit. `can_publish` absent de la réponse veut dire « inconnu » dans les SDK,
+  pour ne pas bloquer une interface devant un ancien serveur.
+- **Limites** : le droit vaut pour la salle entière et pour la durée de la
+  connexion ; l'anon key, sans claim, y échappe ([SECURITY.md](SECURITY.md)) ;
+  les auditeurs comptent dans `KONET_MULTIPLEX_MAX_MEMBERS`.
+- **Quand y revenir** : si un direct vocal demande plus d'auditeurs que le
+  plafond, ne compter que les émetteurs.
 
 ### 7. Pas d'accusé pour un broadcast accepté
 

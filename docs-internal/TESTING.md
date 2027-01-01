@@ -26,7 +26,7 @@ globale. `config/test.exs` fixe un secret JWT de test.
 
 | Fichier | Couvre |
 |---|---|
-| `konet_web/room_channel_test.exs` | join (autorisation, modes, plafond), broadcast, floor, binaire, refus, clause finale, `terminate` |
+| `konet_web/room_channel_test.exs` | join (autorisation, modes, plafond), droit de diffuser (claim `publish`), broadcast, floor, binaire, refus, clause finale, `terminate` |
 | `konet_web/user_socket_test.exs` | poignée de main, IP derrière proxy dans les deux sens |
 | `konet_web/client_ip_test.exs` | lecture de `X-Forwarded-For` par la droite, nombre de sauts |
 | `konet_web/admin_controller_test.exs` | `POST /api/broadcast` : succès, 400 JSON, clé vérifiée d'abord |
@@ -49,7 +49,7 @@ voisins.
 
 `conformance/` : un vrai `konet-server` (port 4009, secret propre, historique
 actif, limites relevées, `KONET_MULTIPLEX_MAX_MEMBERS=2`), et le même scénario
-de 22 étapes joué par les SDK JS, Go et Python. Les étapes et la façon d'ajouter
+de 26 étapes joué par les SDK JS, Go et Python. Les étapes et la façon d'ajouter
 un langage : [`conformance/README.md`](../conformance/README.md).
 
 C'est le seul test qui vérifie que les deux moitiés du protocole s'accordent :
