@@ -45,6 +45,19 @@ html.dark {
   --konet-accent-hover-border: rgba(124, 106, 247, 0.4);
 }
 
+/* Keyboard focus. The theme draws a 4px saturated ring outside the element,
+   which the sidebar clips on one side. Ours is thin and drawn inside. */
+:is(a, button, summary, input, [tabindex]):focus-visible {
+  box-shadow: none !important;
+  outline: 1px solid var(--konet-accent) !important;
+  outline-offset: -1px;
+}
+
+.nextra-sidebar-container :is(a, button):focus-visible {
+  color: var(--konet-text) !important;
+  background: var(--konet-accent-soft) !important;
+}
+
 .konet-logo {
   font-weight: 800;
   font-size: 1.25rem;
