@@ -1,4 +1,11 @@
 import { splitSender } from "./binary.js";
+import type {
+  BinaryEvent,
+  JsonEvent,
+  KonetEvents,
+  LooseEvent,
+  UntypedEvents,
+} from "./events.js";
 import { Presence, PresenceMap } from "./presence.js";
 
 export type ChannelState = "idle" | "joining" | "joined" | "errored" | "leaving";
@@ -27,7 +34,7 @@ export interface ChannelOptions {
  * `sender` is only set for a binary frame on a `"multiplex"` topic: the user id
  * of the member who sent it, as stamped by the server.
  */
-type EventHandler = (payload: unknown, sender?: string) => void;
+type EventHandler<Payload = unknown> = (payload: Payload, sender?: string) => void;
 
 /**
  * Why the server refused binary frames, delivered as the channel's
@@ -97,7 +104,15 @@ interface JoinWaiter {
 // silent for this long is assumed to have gone through and stops being tracked.
 const SEND_REPLY_GRACE_MS = 10_000;
 
-export class Channel {
+/**
+ * A topic the client joined, or can join.
+ *
+ * `Events` maps the application's event names to their payloads; declare it
+ * through `client.channel<Events>(topic)`. An event whose payload is a
+ * `Uint8Array` is a binary one. Types only: nothing is checked at runtime, and a
+ * payload is whatever the other member sent.
+ */
+export class Channel<Events extends object = UntypedEvents> {
   readonly topic: string;
 
   private state: ChannelState = "idle";
@@ -210,7 +225,24 @@ export class Channel {
     this.clearPendingSends();
   }
 
-  on(event: string, handler: EventHandler): () => void {
+  /**
+   * Listen to an event. Returns a function that removes the handler.
+   *
+   * Konet's own events (`KonetEvents`) are always typed, and so are the ones
+   * declared in `Events`. On an untyped channel any other payload is `unknown`,
+   * unless the handler says what it expects: `(data: Uint8Array) => …`.
+   */
+  on<K extends keyof KonetEvents>(
+    event: K,
+    handler: (payload: KonetEvents[K]) => void
+  ): () => void;
+  on<K extends keyof Events & string>(event: K, handler: EventHandler<Events[K]>): () => void;
+  on<Payload = unknown>(event: LooseEvent<Events>, handler: EventHandler<Payload>): () => void;
+  on(event: string, handler: (payload: any, sender?: string) => void): () => void {
+    return this.addHandler(event, handler);
+  }
+
+  private addHandler(event: string, handler: EventHandler): () => void {
     const list = this.handlers.get(event) ?? [];
     list.push(handler);
     this.handlers.set(event, list);
@@ -230,6 +262,16 @@ export class Channel {
    * ways: through the optional `onError` callback for this specific call, and
    * as a channel-level `"send_error"` event for centralised logging.
    */
+  send(
+    event: LooseEvent<Events>,
+    payload?: unknown,
+    onError?: (error: KonetSendError) => void
+  ): void;
+  send<K extends JsonEvent<Events> & keyof Events>(
+    event: K,
+    payload: Events[K],
+    onError?: (error: KonetSendError) => void
+  ): void;
   send(
     event: string,
     payload: unknown = {},
@@ -268,7 +310,7 @@ export class Channel {
    * `data` is copied into the frame, so the caller may reuse its buffer
    * immediately — which the audio path does, every 20 ms.
    */
-  sendBinary(event: string, data: Uint8Array): void {
+  sendBinary(event: BinaryEvent<Events>, data: Uint8Array): void {
     if (this.state !== "joined") {
       throw new Error(`Channel ${this.topic} is not joined`);
     }
@@ -318,7 +360,7 @@ export class Channel {
         reject(new Error(`${event}: no reply`));
       }, SEND_REPLY_GRACE_MS);
 
-      this.on(`phx_reply:${ref}`, (payload) => {
+      this.addHandler(`phx_reply:${ref}`, (payload) => {
         clearTimeout(timer);
         const reply = payload as { status: string; response: unknown };
         if (reply.status === "ok") resolve(reply.response);

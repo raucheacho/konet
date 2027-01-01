@@ -8,6 +8,13 @@ export type {
   KonetBinaryError,
   KonetSendError,
 } from "./channel.js";
+export type {
+  KonetChannelError,
+  KonetEvents,
+  KonetHistoryMessage,
+  PresenceUser,
+  UntypedEvents,
+} from "./events.js";
 export { Presence } from "./presence.js";
 export type { BinaryFrame } from "./binary.js";
 export type { PresenceMeta, PresenceEntry, PresenceMap, PresenceHandler } from "./presence.js";

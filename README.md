@@ -65,7 +65,7 @@ docker run -d --name konet -p 4000:4000 \
 
 | Language | Package |
 |----------|---------|
-| JavaScript | `@raucheacho/konet-js` |
+| TypeScript / JavaScript | `@raucheacho/konet-js` |
 | React Native | `@raucheacho/konet-rn` |
 | Go | `github.com/raucheacho/konet/sdk/go` |
 | Python | `konet` |

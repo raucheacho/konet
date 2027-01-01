@@ -13,7 +13,7 @@ What it exercises, end to end:
 | "N online" counter | **Presence** |
 | Emojis flying across the screen | **Broadcast** |
 | Chat backlog when you join late | **History** replay (`konet:history`) |
-| A bot that moves, reacts and chats | Cross-runtime channel (JS + Python SDK) |
+| A bot that moves, reacts and chats | Cross-runtime channel (TypeScript + Python SDK) |
 | The Studio link in the top bar | **Studio** dashboard |
 
 ## Prerequisites
@@ -65,7 +65,7 @@ The bot appears in every open browser, gliding around and chatting.
 ## Files
 
 ```
-web/            Vite front-end (vanilla JS + @raucheacho/konet-js)
-  src/main.js   all the client logic
+web/            Vite front-end (vanilla TypeScript + @raucheacho/konet-js)
+  src/main.ts   all the client logic
 agent/agent.py  the Python participant (konet SDK)
 ```

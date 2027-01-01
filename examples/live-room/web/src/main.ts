@@ -1,4 +1,26 @@
-import { createClient } from "@raucheacho/konet-js";
+import { createClient, type Channel } from "@raucheacho/konet-js";
+
+// ---- The room's events ---------------------------------------------------
+// Declared once, then checked on every send() and on() below.
+interface Author {
+  id: string;
+  name: string;
+  color: string;
+}
+interface Point {
+  x: number;
+  y: number;
+}
+type CursorMove = Author & Point;
+type Reaction = Point & { emoji: string };
+type ChatMessage = Author & { text: string };
+
+interface RoomEvents {
+  cursor: CursorMove;
+  reaction: Reaction;
+  chat: ChatMessage;
+}
+type Room = Channel<RoomEvents>;
 
 // The room every participant (browsers + the Python agent) shares.
 const ROOM = "room:live-room";
@@ -9,48 +31,56 @@ const EMOJIS = ["🎉", "❤️", "🔥", "👍", "😂", "🚀", "👀", "✨"]
 // display name, colour and cursor position travel inside broadcast payloads.
 // Each client tags every message with a stable local id so it can ignore the
 // echo of its own broadcasts (Phoenix delivers a broadcast back to its sender).
-const me = {
+const me: Author = {
   id: crypto.randomUUID(),
   name: randomName(),
   color: randomColor(),
 };
 
 // ---- DOM ----------------------------------------------------------------
-const $ = (sel) => document.querySelector(sel);
-const gate = $("#gate");
+function $<T extends HTMLElement = HTMLElement>(selector: string): T {
+  const el = document.querySelector<T>(selector);
+  if (!el) throw new Error(`${selector} is missing from index.html`);
+  return el;
+}
+const gate = $<HTMLDialogElement>("#gate");
 const stage = $("#stage");
 const cursorsLayer = $("#cursors");
 const reactionsLayer = $("#reactions");
 const feed = $("#feed");
 
-$("#name").value = me.name;
-$("#token").value = localStorage.getItem("konet_token") || "";
+const urlInput = $<HTMLInputElement>("#url");
+const tokenInput = $<HTMLInputElement>("#token");
+const nameInput = $<HTMLInputElement>("#name");
+
+nameInput.value = me.name;
+tokenInput.value = localStorage.getItem("konet_token") || "";
 
 // ---- Connect gate -------------------------------------------------------
 $("#gate-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const url = $("#url").value.trim();
-  const token = $("#token").value.trim();
-  me.name = $("#name").value.trim() || me.name;
+  const url = urlInput.value.trim();
+  const token = tokenInput.value.trim();
+  me.name = nameInput.value.trim() || me.name;
 
   if (!token) return showGateError("A token is required (your anon_key).");
   localStorage.setItem("konet_token", token);
 
-  connect(url, token).catch((err) =>
-    showGateError(err?.message || "Could not connect.")
+  connect(url, token).catch((err: unknown) =>
+    showGateError(err instanceof Error ? err.message : "Could not connect.")
   );
 });
 
-function showGateError(msg) {
+function showGateError(msg: string) {
   const el = $("#gate-error");
   el.textContent = msg;
   el.hidden = false;
 }
 
 // ---- Connect ------------------------------------------------------------
-async function connect(url, token) {
+async function connect(url: string, token: string) {
   const client = createClient(url, { token });
-  const channel = client.channel(ROOM);
+  const channel = client.channel<RoomEvents>(ROOM);
 
   // subscribe() rejects if the socket errors or the join is refused.
   await channel.subscribe();
@@ -69,7 +99,7 @@ async function connect(url, token) {
 }
 
 // ---- Cursors (broadcast) ------------------------------------------------
-function wireStage(channel) {
+function wireStage(channel: Room) {
   let last = 0;
   stage.addEventListener("mousemove", (e) => {
     const now = performance.now();
@@ -80,22 +110,30 @@ function wireStage(channel) {
   });
 }
 
-const cursors = new Map(); // id -> { el, tag, timer }
+interface Cursor {
+  el: HTMLElement;
+  tag: HTMLElement;
+  timer?: ReturnType<typeof setTimeout>;
+}
+const cursors = new Map<string, Cursor>();
 
-function renderCursor({ id, name, color, x, y }) {
+function renderCursor({ id, name, color, x, y }: CursorMove) {
   if (id === me.id) return; // ignore our own echo
   let c = cursors.get(id);
   if (!c) {
     const el = document.createElement("div");
     el.className = "cursor";
     el.innerHTML = `
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="${color}">
+      <svg width="20" height="20" viewBox="0 0 20 20">
         <path d="M2 2l6 14 2.2-5.6L16 8z"/>
       </svg>
-      <span class="tag" style="background:${color}"></span>`;
-    el.querySelector(".tag").textContent = name;
+      <span class="tag"></span>`;
+    // Set as styles, never inside the markup: `color` comes from another member.
+    el.querySelector("svg")!.style.fill = color;
+    const tag = el.querySelector<HTMLElement>(".tag")!;
+    tag.style.background = color;
     cursorsLayer.appendChild(el);
-    c = { el, tag: el.querySelector(".tag"), timer: null };
+    c = { el, tag };
     cursors.set(id, c);
   }
   c.tag.textContent = name;
@@ -106,14 +144,15 @@ function renderCursor({ id, name, color, x, y }) {
   // Cursors self-expire: presence covers "who is online", this layer is a
   // best-effort visual that drops stale pointers after a few idle seconds.
   clearTimeout(c.timer);
+  const { el } = c;
   c.timer = setTimeout(() => {
-    c.el.remove();
+    el.remove();
     cursors.delete(id);
   }, 5000);
 }
 
 // ---- Reactions (broadcast) ---------------------------------------------
-function wireReactions(channel) {
+function wireReactions(channel: Room) {
   const dock = $("#emojis");
   for (const emoji of EMOJIS) {
     const b = document.createElement("button");
@@ -128,7 +167,7 @@ function wireReactions(channel) {
   }
 }
 
-function spawnReaction({ emoji, x, y }) {
+function spawnReaction({ emoji, x, y }: Reaction) {
   const el = document.createElement("div");
   el.className = "reaction";
   el.textContent = emoji;
@@ -139,9 +178,9 @@ function spawnReaction({ emoji, x, y }) {
 }
 
 // ---- Chat (broadcast + history replay) ----------------------------------
-function wireChat(channel) {
-  const form = $("#chat-form");
-  const input = $("#chat-input");
+function wireChat(channel: Room) {
+  const form = $<HTMLFormElement>("#chat-form");
+  const input = $<HTMLInputElement>("#chat-input");
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = input.value.trim();
@@ -151,24 +190,24 @@ function wireChat(channel) {
   });
 }
 
-function renderChat({ name, color, text }, opts = {}) {
+function renderChat({ name, color, text }: ChatMessage, opts: { history?: boolean } = {}) {
   const el = document.createElement("div");
   el.className = "msg" + (opts.history ? " history" : "");
-  el.innerHTML = `<b style="color:${color || "#fff"}">${escapeHtml(name || "?")}</b> ${escapeHtml(text || "")}`;
+  el.innerHTML = `<b style="color:${escapeHtml(color || "#fff")}">${escapeHtml(name || "?")}</b> ${escapeHtml(text || "")}`;
   feed.appendChild(el);
   feed.scrollTop = feed.scrollHeight;
 }
 
 // ---- Presence -----------------------------------------------------------
-function wirePresence(channel) {
+function wirePresence(channel: Room) {
   channel.on("presence", (list) => {
-    $("#count").textContent = list.length;
+    $("#count").textContent = String(list.length);
     $("#hint").style.opacity = list.length > 1 ? "0" : "0.9";
   });
 }
 
 // ---- Incoming broadcasts + history --------------------------------------
-function wireIncoming(channel) {
+function wireIncoming(channel: Room) {
   channel.on("cursor", renderCursor);
   channel.on("reaction", (p) => {
     if (p && typeof p.x === "number") spawnReaction(p);
@@ -178,14 +217,15 @@ function wireIncoming(channel) {
   // Late joiners get the recent chat backlog in one push if the server has
   // KONET_HISTORY_LIMIT > 0. Older, "already happened" messages render dimmed.
   channel.on("konet:history", ({ messages }) => {
-    for (const m of messages || []) {
-      if (m.event === "chat") renderChat(m.payload, { history: true });
+    for (const m of messages) {
+      // A replayed payload is `unknown`: the buffer holds every event of the room.
+      if (m.event === "chat") renderChat(m.payload as ChatMessage, { history: true });
     }
   });
 }
 
 // ---- Helpers ------------------------------------------------------------
-function normalize(e) {
+function normalize(e: MouseEvent): Point {
   const r = stage.getBoundingClientRect();
   return {
     x: (e.clientX - r.left) / r.width,
@@ -205,8 +245,13 @@ function randomName() {
   return `${a[(Math.random() * a.length) | 0]} ${b[(Math.random() * b.length) | 0]}`;
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
-  );
+function escapeHtml(s: string): string {
+  const entities: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  };
+  return String(s).replace(/[&<>"']/g, (c) => entities[c]);
 }

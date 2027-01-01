@@ -4,7 +4,7 @@ description: "Konet React Native SDK: realtime channels and presence for mobile 
 
 # React Native SDK
 
-A thin layer over the [JavaScript SDK](/sdks/javascript): the protocol is
+A thin layer over the [TypeScript SDK](/sdks/javascript): the protocol is
 implemented once, in the core, and this package adds the one thing React Native
 needs on top of it — reacting to the app lifecycle.
 
@@ -37,7 +37,7 @@ map.send('pos', { lat, lng, ts: Date.now() })
 ```
 
 Channels, presence, send errors and options are the core API — see the
-[JavaScript SDK](/sdks/javascript). This package re-exports `KonetClient`,
+[TypeScript SDK](/sdks/javascript). This package re-exports `KonetClient`,
 `Channel`, `Presence`, `KonetRequestError` and the core's types, so
 `error instanceof KonetRequestError` works with a single import.
 
@@ -60,12 +60,12 @@ That is the entire delta. If you already manage the lifecycle yourself, use
 
 `channel.canPublish` comes from the core: `false` when the token may only listen
 to the room, `null` when unknown. See the
-[JavaScript SDK](/sdks/javascript#listen-only-channels).
+[TypeScript SDK](/sdks/javascript#listen-only-channels).
 
 ## Binary Frames & Floor Control
 
 They work on a phone exactly as in a browser, with **no native module**: React
-Native's WebSocket supports `binaryType = "arraybuffer"`, so the JavaScript
+Native's WebSocket supports `binaryType = "arraybuffer"`, so the TypeScript
 core handles the framing.
 
 ```ts

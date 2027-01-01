@@ -29,13 +29,13 @@ look them up from the user id in your own backend.
 
 ## Client API
 
-The **JavaScript** and **React Native** SDKs merge snapshots and diffs for you.
+The **TypeScript** and **React Native** SDKs merge snapshots and diffs for you.
 The Go and Python SDKs deliver the raw `presence_state` / `presence_diff` events
 to your own handler.
 
-### JavaScript
+### TypeScript
 
-```js
+```ts
 // the SDK merges state + diffs and emits the current member list
 channel.on('presence', (users) => {
   // [{ id: 'user_1', metas: [{ online_at, room, role, phx_ref }] }, ...]

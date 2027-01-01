@@ -26,7 +26,7 @@ webhooks call the room: `room:project:42` is the room `project:42`.
 
 ### Join
 
-```js
+```ts
 const channel = client.channel('room:lobby')
 await channel.subscribe()
 ```
@@ -40,7 +40,7 @@ The server replies `ok` or refuses with a reason (see
 
 ### Broadcast
 
-```js
+```ts
 channel.send('message', { text: 'Hello!' })
 ```
 
@@ -57,7 +57,7 @@ service key — see [API Reference](/reference#post-apibroadcast).
 
 ### Listen
 
-```js
+```ts
 channel.on('message', (payload) => {
   console.log(payload)
 })
@@ -65,7 +65,7 @@ channel.on('message', (payload) => {
 
 ### Leave
 
-```js
+```ts
 channel.unsubscribe()
 ```
 
@@ -94,7 +94,7 @@ reply tells the client, as `channel.canPublish`:
 
 With `KONET_HISTORY_LIMIT=N` set on the server, each room keeps its last N broadcasts in memory, and a client that joins late receives them in one push right after `presence_state`:
 
-```js
+```ts
 channel.on("konet:history", ({ messages }) => {
   // messages: [{ event, payload, timestamp }, ...] oldest first
 })

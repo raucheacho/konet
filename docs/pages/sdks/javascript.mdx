@@ -1,10 +1,12 @@
 ---
-description: "Konet JavaScript and TypeScript SDK: a typed WebSocket client for browsers and Node.js with channels, presence and reconnection."
+description: "Konet TypeScript and JavaScript SDK: a typed WebSocket client for browsers and Node.js with channels, presence and reconnection."
 ---
 
-# JavaScript SDK
+# TypeScript / JavaScript SDK
 
-Type-safe client for browsers and Node.js.
+Type-safe client for browsers and Node.js, written in TypeScript. The package
+ships compiled JavaScript with its type declarations, so it works in both
+languages with nothing more to install.
 
 ## Installation
 
@@ -33,6 +35,32 @@ channel.send('message', { text: 'Hello!' })
 
 `createClient` connects immediately. Call `client.disconnect()` to close the
 socket.
+
+## Typed Events
+
+Konet's own events are typed on every channel: `konet:floor`, `konet:history`,
+`presence`, `send_error`, `binary_error` and `error`. Declare yours when you
+create the channel, and both `on()` and `send()` check them:
+
+```ts
+interface LobbyEvents {
+  message: { text: string }
+  voice: Uint8Array // a binary event: sendBinary(), not send()
+}
+
+const lobby = client.channel<LobbyEvents>('room:lobby')
+
+lobby.on('message', ({ text }) => console.log(text)) // text: string
+lobby.send('message', { text: 'Hello!' })
+lobby.send('mesage', { text: 'Hello!' }) // error: no such event
+```
+
+Without a declaration any event name is accepted and its payload is `unknown`. A
+handler can still say what it expects: `channel.on('a', (data: Uint8Array) => …)`.
+A function that takes any channel, typed or not, asks for a `Channel<any>`.
+
+These are compile-time types. Konet relays payloads without looking at them, so
+validate what comes from clients you do not control.
 
 ## Client Options
 
@@ -121,7 +149,7 @@ channel.on('error', (reply) => {
 try {
   await channel.subscribe()
 } catch (err) {
-  // err.message: 'Failed to join room:lobby: {"reason":"unauthorized"}'
+  // (err as Error).message: 'Failed to join room:lobby: {"reason":"unauthorized"}'
 }
 ```
 
@@ -212,8 +240,8 @@ A refused frame — no floor, no right to send, or over the rate limit — is re
 at most once per reason per second:
 
 ```ts
-channel.on('binary_error', (error) => {
-  const { reason } = error as KonetBinaryError // 'floor_required' | 'publish_denied' | 'rate_limited'
+channel.on('binary_error', ({ reason }) => {
+  // reason: 'floor_required' | 'publish_denied' | 'rate_limited'
 })
 ```
 
@@ -231,7 +259,3 @@ call.sendBinary('a', frame)
 
 Unlike `send()`, binary frames are never buffered across a reconnect. Replaying
 audio recorded seconds ago into a live channel is worse than losing it.
-
-## Types
-
-The SDK is written in TypeScript and ships with declaration files.

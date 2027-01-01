@@ -1,5 +1,5 @@
 ---
-description: "Official Konet SDKs for JavaScript, TypeScript, React Native, Go and Python: connect, join a channel, send and receive realtime events."
+description: "Official Konet SDKs for TypeScript, JavaScript, React Native, Go and Python: connect, join a channel, send and receive realtime events."
 ---
 
 import { Cards } from 'nextra/components'
@@ -7,7 +7,7 @@ import { LinkCard } from '@/components/link-card'
 
 # SDKs
 
-Konet provides first-party SDKs for Go, JavaScript/TypeScript, React Native and
+Konet provides first-party SDKs for TypeScript/JavaScript, React Native, Go and
 Python.
 
 All SDKs share the same mental model:
@@ -20,7 +20,7 @@ All SDKs share the same mental model:
 ## Installation
 
 <Cards>
-  <LinkCard title="JavaScript" href="/sdks/javascript">
+  <LinkCard title="TypeScript / JavaScript" href="/sdks/javascript">
     <code>npm install @raucheacho/konet-js</code>
   </LinkCard>
   <LinkCard title="React Native" href="/sdks/react-native">
@@ -34,12 +34,12 @@ All SDKs share the same mental model:
   </LinkCard>
 </Cards>
 
-React Native is a thin layer over the JavaScript core — same API, plus
+React Native is a thin layer over the TypeScript core — same API, plus
 `AppState` wiring. It is listed separately below only where it differs.
 
 ## Common Interface
 
-| Operation | JavaScript | Go | Python |
+| Operation | TypeScript | Go | Python |
 |-----------|------------|----|--------|
 | Connect | `createClient(url, opts)` | `konet.New(url, token)` + `client.Connect(ctx)` | `KonetClient(url, token=...)` + `await client.connect()` |
 | Channel | `client.channel("room:lobby")` | `client.Channel("room:lobby")` | `client.channel("room:lobby")` |
@@ -51,7 +51,7 @@ React Native is a thin layer over the JavaScript core — same API, plus
 
 ## Feature Support
 
-| Feature | JavaScript | React Native | Go | Python |
+| Feature | TypeScript | React Native | Go | Python |
 |---------|:---:|:---:|:---:|:---:|
 | Channels & broadcast | Yes | Yes | Yes | Yes |
 | Auto-reconnect & re-join | Yes | Yes | Yes | Yes |
@@ -70,4 +70,4 @@ own handler instead of merging them for you — see
 [Presence](/reference/presence).
 
 Every package is released together from one tag, with the same version number:
-install the JavaScript and React Native packages at the same version.
+install the TypeScript and React Native packages at the same version.

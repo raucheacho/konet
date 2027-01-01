@@ -15,7 +15,7 @@ konet/
 │   ├── go/              github.com/raucheacho/konet/sdk/go
 │   └── python/          konet, sur PyPI — asyncio
 ├── conformance/         le même scénario joué par chaque SDK contre un vrai serveur
-├── examples/live-room/  démo : front Vite + agent Python dans la même salle
+├── examples/live-room/  démo : front Vite (TypeScript) + agent Python dans la même salle
 ├── docs/                le site public (Nextra), en anglais
 ├── docs-internal/       ce dossier
 ├── docker-compose.yml   le déploiement de référence

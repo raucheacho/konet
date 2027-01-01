@@ -54,12 +54,12 @@ frees the floor only if that one holds it.
 
 ## Example Token (Node.js)
 
-```js
+```ts
 import jwt from 'jsonwebtoken'
 
 const token = jwt.sign(
   { sub: 'user_123', role: 'anon' },
-  process.env.KONET_JWT_SECRET,
+  process.env.KONET_JWT_SECRET!,
   { algorithm: 'HS256', expiresIn: '1h' }
 )
 ```
@@ -72,7 +72,7 @@ creating a new client with it.
 
 Pass the token when opening the socket:
 
-```js
+```ts
 const client = createClient('ws://localhost:4000/socket', { token })
 ```
 
@@ -82,12 +82,12 @@ By default, any valid token (including the shared `anon_key`) can join any `room
 
 For private, per-user channels (a 1:1 chat, a single device's location feed, an AI agent's private session), mint a token from your own backend with a `channels` claim listing exactly the topics it's allowed to join:
 
-```js
+```ts
 import jwt from 'jsonwebtoken'
 
 const token = jwt.sign(
   { sub: 'user_42', channels: ['room:chat-42-99'] },
-  process.env.KONET_JWT_SECRET,
+  process.env.KONET_JWT_SECRET!,
   { algorithm: 'HS256', expiresIn: '1h' }
 )
 ```
@@ -96,7 +96,7 @@ A client connecting with this token can only join `room:chat-42-99` — attempti
 
 Entries may end in `*` to grant a whole namespace with one token instead of minting one per room:
 
-```js
+```ts
 { sub: 'user_42', channels: ['room:user-42:*'] }   // room:user-42:inbox, room:user-42:location, ...
 ```
 
@@ -110,7 +110,7 @@ anon and service keys.
 them it may send. Use it for announcements, a live audience, or a radio channel
 with listeners. It needs server 0.8.0 or later.
 
-```js
+```ts
 {
   sub: 'user_42',
   channels: ['room:news', 'room:team-7:*'],

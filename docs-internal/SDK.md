@@ -54,9 +54,10 @@ détail et ce qui n'est pas couvert : [TESTING.md](TESTING.md#3-la-conformance).
 Les écarts qui sont des manques, pas des choix, sont dans
 [A-VERIFIER.md](A-VERIFIER.md).
 
-## 4. JavaScript : `sdk/js`
+## 4. TypeScript : `sdk/js`
 
-L'implémentation de référence. `src/client.ts` (connexion, battement,
+L'implémentation de référence, en TypeScript strict ; npm reçoit le JS compilé et
+ses déclarations (`dist/`). `src/client.ts` (connexion, battement,
 reconnexion), `src/channel.ts` (join, envoi, floor, binaire), `src/presence.ts`,
 `src/binary.ts` (cadrage).
 
@@ -76,6 +77,13 @@ reconnexion), `src/channel.ts` (join, envoi, floor, binaire), `src/presence.ts`,
   aller-retour asynchrone par `Blob` cinquante fois par seconde.
 - `client.channel(topic, options)` renvoie le même canal au second appel et
   lève une erreur si le mode demandé diffère.
+
+- **Les événements typés** (`src/events.ts`). `KonetEvents` décrit ceux du
+  serveur ; `client.channel<Events>(topic)` ajoute ceux de l'appli. Un nouvel
+  événement du serveur s'ajoute à `KonetEvents`. Un canal non déclaré accepte tout
+  nom, charge `unknown`, pour ne pas casser le code existant. Types seulement :
+  rien n'est vérifié à l'exécution. Le garde-fou est `types.test.ts`, contrôlé par
+  `npm run typecheck` et non par vitest.
 
 **La présence est tenue par méta.** Un utilisateur a une méta par connexion,
 chacune avec son `phx_ref`. `syncDiff` ajoute les métas d'un `joins` à l'entrée
